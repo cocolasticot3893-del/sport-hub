@@ -30,40 +30,306 @@ const FLAG_LABELS = Object.freeze({
   RED: "ROUGE — Freiner",
 });
 
+const ROUTE_SEGMENT_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
+const QUERY_KEY_RE = /^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/;
+const QUERY_VALUE_RE = /^[a-zA-Z0-9._,-]{0,128}$/;
+const MAX_RAW_HASH_LENGTH = 1024;
+const MAX_QUERY_PARAMS = 16;
+const FORBIDDEN_QUERY_KEYS = new Set([
+  "__proto__",
+  "constructor",
+  "prototype",
+  "tostring",
+  "valueof",
+  "hasownproperty",
+  "src",
+  "href",
+  "url",
+  "uri",
+  "redirect",
+  "redirect_uri",
+  "next",
+  "return",
+  "return_url",
+  "callback",
+  "onload",
+  "onerror",
+  "eval",
+  "script",
+  "html",
+  "innerhtml",
+]);
+const SUSPECT_VALUE_RE =
+  /(?:^|[a-z0-9+.-]):|\/\/|\.\.|\\|%[0-9a-f]{2}|[<>"'`;(){}\s\u0000-\u001f\u007f]/i;
+
 const state = {
   registry: { tabs: [], modules: [] },
   activeTab: "readiness",
   activeModuleId: null,
+  activeQuery: "",
   bridge: null,
 };
 
-const els = {
-  title: document.getElementById("hubActiveTitle"),
-  subtitle: document.getElementById("hubActiveSubtitle"),
-  statusPill: document.getElementById("hubStatusPill"),
-  statusText: document.getElementById("hubStatusText"),
-  subnavPills: document.getElementById("subnavPills"),
-  dashboardView: document.getElementById("dashboardView"),
-  readinessSummaryCard: document.getElementById("readinessSummaryCard"),
-  readinessFlagsGrid: document.getElementById("readinessFlagsGrid"),
-  ledgerUpdatedAt: document.getElementById("ledgerUpdatedAt"),
-  tabModulesHeading: document.getElementById("tabModulesHeading"),
-  tabModulesMeta: document.getElementById("tabModulesMeta"),
-  tabModulesGrid: document.getElementById("tabModulesGrid"),
-  moduleStage: document.getElementById("moduleStage"),
-  moduleFrame: document.getElementById("moduleFrame"),
-  bottomNavInner: document.getElementById("bottomNavInner"),
-  settingsBackdrop: document.getElementById("settingsBackdrop"),
-  vaultForm: document.getElementById("vaultForm"),
-  vaultFeedback: document.getElementById("vaultFeedback"),
-  btnOpenSettings: document.getElementById("btnOpenSettings"),
-  btnCloseSettings: document.getElementById("btnCloseSettings"),
-  btnCancelSettings: document.getElementById("btnCancelSettings"),
-  chkIncludeApiKeys: document.getElementById("chkIncludeApiKeys"),
-  btnExportBackup: document.getElementById("btnExportBackup"),
-  btnImportBackup: document.getElementById("btnImportBackup"),
-  importBackupInput: document.getElementById("importBackupInput"),
-};
+const els = {};
+
+function initDomRefs() {
+  if (typeof document === "undefined") return;
+  Object.assign(els, {
+    title: document.getElementById("hubActiveTitle"),
+    subtitle: document.getElementById("hubActiveSubtitle"),
+    statusPill: document.getElementById("hubStatusPill"),
+    statusText: document.getElementById("hubStatusText"),
+    subnavPills: document.getElementById("subnavPills"),
+    dashboardView: document.getElementById("dashboardView"),
+    readinessSummaryCard: document.getElementById("readinessSummaryCard"),
+    readinessFlagsGrid: document.getElementById("readinessFlagsGrid"),
+    ledgerUpdatedAt: document.getElementById("ledgerUpdatedAt"),
+    tabModulesHeading: document.getElementById("tabModulesHeading"),
+    tabModulesMeta: document.getElementById("tabModulesMeta"),
+    tabModulesGrid: document.getElementById("tabModulesGrid"),
+    moduleStage: document.getElementById("moduleStage"),
+    moduleFrame: document.getElementById("moduleFrame"),
+    bottomNavInner: document.getElementById("bottomNavInner"),
+    settingsBackdrop: document.getElementById("settingsBackdrop"),
+    vaultForm: document.getElementById("vaultForm"),
+    vaultFeedback: document.getElementById("vaultFeedback"),
+    btnOpenSettings: document.getElementById("btnOpenSettings"),
+    btnCloseSettings: document.getElementById("btnCloseSettings"),
+    btnCancelSettings: document.getElementById("btnCancelSettings"),
+    chkIncludeApiKeys: document.getElementById("chkIncludeApiKeys"),
+    btnExportBackup: document.getElementById("btnExportBackup"),
+    btnImportBackup: document.getElementById("btnImportBackup"),
+    importBackupInput: document.getElementById("importBackupInput"),
+  });
+}
+
+export function sanitizeHashQuery(rawQuery) {
+  if (typeof rawQuery !== "string" || !rawQuery) {
+    return "";
+  }
+  const cleaned = rawQuery.startsWith("?") ? rawQuery.slice(1) : rawQuery;
+  if (!cleaned || cleaned.length > MAX_RAW_HASH_LENGTH) {
+    return "";
+  }
+  let parsed;
+  try {
+    parsed = new URLSearchParams(cleaned);
+  } catch {
+    return "";
+  }
+  const safe = new URLSearchParams();
+  let count = 0;
+  for (const [rawKey, rawVal] of parsed.entries()) {
+    if (count >= MAX_QUERY_PARAMS) break;
+    const key = String(rawKey).trim();
+    const val = String(rawVal);
+    if (!QUERY_KEY_RE.test(key)) continue;
+    if (FORBIDDEN_QUERY_KEYS.has(key.toLowerCase())) continue;
+    if (!QUERY_VALUE_RE.test(val)) continue;
+    if (SUSPECT_VALUE_RE.test(val)) continue;
+    safe.append(key, val);
+    count += 1;
+  }
+  return safe.toString();
+}
+
+export function parseHashRoute(rawHash) {
+  if (typeof rawHash !== "string") return null;
+  const trimmed = rawHash.trim();
+  if (!trimmed || trimmed === "#") {
+    return { tabId: "readiness", moduleId: null, queryString: "" };
+  }
+  const withoutHash = trimmed.startsWith("#") ? trimmed.slice(1) : trimmed;
+  if (!withoutHash || withoutHash.length > MAX_RAW_HASH_LENGTH) {
+    return null;
+  }
+  if (/[\u0000-\u001f\u007f\\]/.test(withoutHash)) {
+    return null;
+  }
+
+  const qIdx = withoutHash.indexOf("?");
+  const pathPart = qIdx === -1 ? withoutHash : withoutHash.slice(0, qIdx);
+  const rawQuery = qIdx === -1 ? "" : withoutHash.slice(qIdx + 1);
+
+  if (
+    !pathPart ||
+    pathPart.startsWith("/") ||
+    pathPart.endsWith("/") ||
+    pathPart.includes("//") ||
+    pathPart.includes("..") ||
+    pathPart.includes(":") ||
+    pathPart.includes("<") ||
+    pathPart.includes(">")
+  ) {
+    return null;
+  }
+
+  const segments = pathPart.split("/");
+  if (segments.length > 2) {
+    return null;
+  }
+
+  const [tabId, moduleId = null] = segments;
+  if (!ROUTE_SEGMENT_RE.test(tabId)) {
+    return null;
+  }
+  if (moduleId !== null && !ROUTE_SEGMENT_RE.test(moduleId)) {
+    return null;
+  }
+
+  return {
+    tabId,
+    moduleId,
+    queryString: sanitizeHashQuery(rawQuery),
+  };
+}
+
+export function buildModuleFrameSrc(
+  entry,
+  queryString = "",
+  baseHref = typeof window !== "undefined" ? window.location.href : "https://sport-hub.local/"
+) {
+  if (typeof entry !== "string") return null;
+  const trimmedEntry = entry.trim();
+  if (
+    !trimmedEntry ||
+    !trimmedEntry.startsWith("./") ||
+    trimmedEntry.startsWith("//") ||
+    trimmedEntry.includes("\\") ||
+    trimmedEntry.includes("..") ||
+    /[\u0000-\u001f\u007f]/.test(trimmedEntry)
+  ) {
+    return null;
+  }
+
+  let base;
+  let resolved;
+  try {
+    base = new URL(baseHref);
+    resolved = new URL(trimmedEntry, base);
+  } catch {
+    return null;
+  }
+
+  if (resolved.origin !== base.origin) {
+    return null;
+  }
+  if (resolved.protocol !== "http:" && resolved.protocol !== "https:") {
+    return null;
+  }
+
+  const baseDir = base.pathname.endsWith("/")
+    ? base.pathname
+    : base.pathname.slice(0, base.pathname.lastIndexOf("/") + 1);
+  if (!resolved.pathname.startsWith(baseDir)) {
+    return null;
+  }
+
+  const safeQuery = sanitizeHashQuery(queryString);
+  if (!safeQuery) {
+    return trimmedEntry;
+  }
+
+  const mergedParams = new URLSearchParams(resolved.search);
+  const incomingParams = new URLSearchParams(safeQuery);
+  for (const [k, v] of incomingParams.entries()) {
+    mergedParams.set(k, v);
+  }
+  const finalSearch = mergedParams.toString();
+  const baseEntryPath = trimmedEntry.split("?")[0];
+  return finalSearch ? `${baseEntryPath}?${finalSearch}` : baseEntryPath;
+}
+
+export function resolveHashRoute(
+  rawHash,
+  registry,
+  baseHref = typeof window !== "undefined" ? window.location.href : "https://sport-hub.local/"
+) {
+  const tabs = Array.isArray(registry?.tabs) ? registry.tabs : [];
+  const modules = Array.isArray(registry?.modules) ? registry.modules : [];
+  const defaultTabId = tabs.some((t) => t.id === "readiness")
+    ? "readiness"
+    : tabs[0]?.id ?? "readiness";
+
+  const parsed = parseHashRoute(rawHash);
+  if (!parsed || !tabs.some((t) => t.id === parsed.tabId)) {
+    return {
+      valid: false,
+      tabId: defaultTabId,
+      module: null,
+      frameSrc: null,
+      queryString: "",
+      canonicalHash: `#${defaultTabId}`,
+    };
+  }
+
+  if (parsed.moduleId) {
+    const mod = modules.find(
+      (m) =>
+        m.id === parsed.moduleId &&
+        m.tab === parsed.tabId &&
+        m.enabled === true &&
+        typeof m.entry === "string" &&
+        m.entry.length > 0
+    );
+    if (mod) {
+      const frameSrc = buildModuleFrameSrc(mod.entry, parsed.queryString, baseHref);
+      if (frameSrc) {
+        const q = parsed.queryString ? `?${parsed.queryString}` : "";
+        return {
+          valid: true,
+          tabId: mod.tab,
+          module: mod,
+          frameSrc,
+          queryString: parsed.queryString,
+          canonicalHash: `#${mod.tab}/${mod.id}${q}`,
+        };
+      }
+    }
+    return {
+      valid: false,
+      tabId: parsed.tabId,
+      module: null,
+      frameSrc: null,
+      queryString: "",
+      canonicalHash: `#${parsed.tabId}`,
+    };
+  }
+
+  return {
+    valid: true,
+    tabId: parsed.tabId,
+    module: null,
+    frameSrc: null,
+    queryString: "",
+    canonicalHash: `#${parsed.tabId}`,
+  };
+}
+
+export function createHashChangeHandler({
+  getRegistry,
+  getWindow = () => (typeof window !== "undefined" ? window : null),
+  onModule,
+  onTab,
+}) {
+  return function handleHashChange() {
+    const win = getWindow();
+    const route = resolveHashRoute(
+      win?.location?.hash ?? "",
+      getRegistry(),
+      win?.location?.href
+    );
+    if (route.module && route.frameSrc) {
+      onModule(route.module, {
+        queryString: route.queryString,
+        frameSrc: route.frameSrc,
+      });
+      return route;
+    }
+    onTab(route.tabId);
+    return route;
+  };
+}
 
 function registerRootServiceWorker() {
   if ("serviceWorker" in navigator) {
@@ -269,8 +535,9 @@ function updateHeaderForCurrentView() {
 }
 
 function syncHash() {
+  const querySuffix = state.activeModuleId && state.activeQuery ? `?${state.activeQuery}` : "";
   const nextHash = state.activeModuleId
-    ? `#${state.activeTab}/${state.activeModuleId}`
+    ? `#${state.activeTab}/${state.activeModuleId}${querySuffix}`
     : `#${state.activeTab}`;
   if (window.location.hash !== nextHash) {
     window.history.replaceState(null, "", nextHash);
@@ -279,6 +546,7 @@ function syncHash() {
 
 function openDashboard() {
   state.activeModuleId = null;
+  state.activeQuery = "";
   els.moduleStage.hidden = true;
   els.dashboardView.hidden = false;
   renderReadinessSummary();
@@ -288,14 +556,21 @@ function openDashboard() {
   syncHash();
 }
 
-function openModule(mod) {
+function openModule(mod, { queryString = "", frameSrc = null } = {}) {
+  const safeQuery = sanitizeHashQuery(queryString);
+  const targetSrc = frameSrc ?? buildModuleFrameSrc(mod.entry, safeQuery);
+  if (!targetSrc) {
+    selectTab(mod.tab);
+    return;
+  }
   state.activeTab = mod.tab;
   state.activeModuleId = mod.id;
+  state.activeQuery = safeQuery;
   els.dashboardView.hidden = true;
   els.moduleStage.hidden = false;
   els.moduleFrame.title = mod.name;
-  if (els.moduleFrame.getAttribute("src") !== mod.entry) {
-    els.moduleFrame.setAttribute("src", mod.entry);
+  if (els.moduleFrame.getAttribute("src") !== targetSrc) {
+    els.moduleFrame.setAttribute("src", targetSrc);
   }
   renderBottomNav();
   renderSubnavPills();
@@ -414,26 +689,11 @@ async function handleImportBackupFile(event) {
   }
 }
 
-function applyInitialHash() {
-  const raw = window.location.hash.replace(/^#/, "");
-  if (!raw) {
-    selectTab("readiness");
-    return;
-  }
-  const [tabId, modId] = raw.split("/");
-  if (modId) {
-    const mod = state.registry.modules.find((m) => m.id === modId && m.enabled && m.entry);
-    if (mod) {
-      openModule(mod);
-      return;
-    }
-  }
-  if (state.registry.tabs.some((t) => t.id === tabId)) {
-    selectTab(tabId);
-    return;
-  }
-  selectTab("readiness");
-}
+const applyInitialHash = createHashChangeHandler({
+  getRegistry: () => state.registry,
+  onModule: (mod, opts) => openModule(mod, opts),
+  onTab: (tabId) => selectTab(tabId),
+});
 
 function bindEvents() {
   els.btnOpenSettings.addEventListener("click", openSettingsModal);
@@ -455,6 +715,7 @@ function bindEvents() {
 }
 
 async function bootstrap() {
+  initDomRefs();
   registerRootServiceWorker();
   bindEvents();
 
@@ -478,4 +739,6 @@ async function bootstrap() {
   applyInitialHash();
 }
 
-bootstrap();
+if (typeof document !== "undefined" && typeof window !== "undefined") {
+  bootstrap();
+}

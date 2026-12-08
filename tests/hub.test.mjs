@@ -22,6 +22,13 @@ import {
   exportMigrationBackupJson,
   importMigrationBackup,
 } from "../shared/migration.js";
+import {
+  parseHashRoute,
+  sanitizeHashQuery,
+  buildModuleFrameSrc,
+  resolveHashRoute,
+  createHashChangeHandler,
+} from "../app.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const HUB_ROOT = path.resolve(__dirname, "..");
@@ -492,5 +499,181 @@ describe("shared/migration.js — Export / Import JSON de migration", () => {
       [HUB_EVENTS.VAULT_UPDATED, HUB_EVENTS.LEDGER_UPDATED]
     );
     bridge.close();
+  });
+});
+
+describe("app.js — routage par hash & deep-links sécurisés", () => {
+  const registry = JSON.parse(readUtf8("config/modules.registry.json"));
+  const baseHref = "https://cocolasticot3893-del.github.io/sport-hub/";
+
+  it("résout les deep-links directs vers les onglets et modules sans clic supplémentaire", () => {
+    const cases = [
+      {
+        hash: "#pilotage/physio-telemetry",
+        tabId: "pilotage",
+        moduleId: "physio-telemetry",
+        frameSrc: "./modules/pilotage/physio-telemetry/index.html",
+      },
+      {
+        hash: "#pilotage/webplanner",
+        tabId: "pilotage",
+        moduleId: "webplanner",
+        frameSrc: "./modules/pilotage/webplanner/index.html",
+      },
+      {
+        hash: "#readiness/handgrip",
+        tabId: "readiness",
+        moduleId: "handgrip",
+        frameSrc: "./modules/readiness/handgrip/index.html",
+      },
+      {
+        hash: "#seances/webstrength",
+        tabId: "seances",
+        moduleId: "webstrength",
+        frameSrc: "./modules/seances/webstrength/index.html",
+      },
+    ];
+
+    for (const tc of cases) {
+      const route = resolveHashRoute(tc.hash, registry, baseHref);
+      assert.equal(route.valid, true, `Route valide attendue pour ${tc.hash}`);
+      assert.equal(route.tabId, tc.tabId);
+      assert.equal(route.module?.id, tc.moduleId);
+      assert.equal(route.frameSrc, tc.frameSrc);
+      assert.equal(route.canonicalHash, tc.hash);
+    }
+  });
+
+  it("transmet les query params sanitisés derrière le hash à l'iframe (ex: #pilotage/physio-telemetry?source=garmin)", () => {
+    const route = resolveHashRoute(
+      "#pilotage/physio-telemetry?source=garmin",
+      registry,
+      baseHref
+    );
+    assert.equal(route.valid, true);
+    assert.equal(route.tabId, "pilotage");
+    assert.equal(route.module?.id, "physio-telemetry");
+    assert.equal(route.queryString, "source=garmin");
+    assert.equal(
+      route.frameSrc,
+      "./modules/pilotage/physio-telemetry/index.html?source=garmin"
+    );
+    assert.equal(route.canonicalHash, "#pilotage/physio-telemetry?source=garmin");
+
+    // Filtrage des clés/valeurs suspectes tout en conservant les paramètres légitimes
+    const mixedQuery = sanitizeHashQuery(
+      "source=garmin&__proto__=1&constructor=x&redirect=https://evil.com&mode=debrief&bad=javascript:alert(1)&xss=<script>&trav=../../etc"
+    );
+    assert.equal(mixedQuery, "source=garmin&mode=debrief");
+
+    const mixedRoute = resolveHashRoute(
+      "#pilotage/physio-telemetry?source=garmin&redirect=https://evil.com&bad=javascript:alert(1)",
+      registry,
+      baseHref
+    );
+    assert.equal(mixedRoute.valid, true);
+    assert.equal(mixedRoute.queryString, "source=garmin");
+    assert.equal(
+      mixedRoute.frameSrc,
+      "./modules/pilotage/physio-telemetry/index.html?source=garmin"
+    );
+  });
+
+  it("rejette les chemins, schémas, traversées et origines externes invalides", () => {
+    const invalidHashes = [
+      "#javascript:alert(1)",
+      "#data:text/html,<script>alert(1)</script>",
+      "#https://evil.com/phish",
+      "#//evil.com/sport-hub",
+      "#pilotage/../secret",
+      "#pilotage/physio-telemetry/extra",
+      "#pilotage/physio%20telemetry",
+      "#unknown-tab/physio-telemetry",
+    ];
+
+    for (const badHash of invalidHashes) {
+      const route = resolveHashRoute(badHash, registry, baseHref);
+      assert.equal(route.valid, false, `Rejet attendu pour ${badHash}`);
+      assert.equal(route.tabId, "readiness");
+      assert.equal(route.module, null);
+      assert.equal(route.frameSrc, null);
+    }
+
+    assert.equal(parseHashRoute("#javascript:alert(1)"), null);
+    assert.equal(parseHashRoute("#pilotage/../secret"), null);
+
+    // Mauvais onglet ou module inexistant -> repli sécurisé sur l'onglet valide sans iframe
+    const wrongTab = resolveHashRoute("#readiness/physio-telemetry", registry, baseHref);
+    assert.equal(wrongTab.valid, false);
+    assert.equal(wrongTab.tabId, "readiness");
+    assert.equal(wrongTab.module, null);
+    assert.equal(wrongTab.frameSrc, null);
+
+    const unknownMod = resolveHashRoute("#pilotage/inexistant", registry, baseHref);
+    assert.equal(unknownMod.valid, false);
+    assert.equal(unknownMod.tabId, "pilotage");
+    assert.equal(unknownMod.module, null);
+    assert.equal(unknownMod.frameSrc, null);
+
+    // Vérification stricte même origine dans buildModuleFrameSrc
+    assert.equal(
+      buildModuleFrameSrc("https://evil.com/module.html", "source=garmin", baseHref),
+      null
+    );
+    assert.equal(
+      buildModuleFrameSrc("//evil.com/module.html", "source=garmin", baseHref),
+      null
+    );
+    assert.equal(
+      buildModuleFrameSrc("./../../outside/index.html", "", baseHref),
+      null
+    );
+    assert.equal(
+      buildModuleFrameSrc("/modules/pilotage/physio-telemetry/index.html", "", baseHref),
+      null
+    );
+  });
+
+  it("synchronise onglet et module lors des événements hashchange", () => {
+    const fakeWindow = {
+      location: {
+        href: baseHref,
+        hash: "#pilotage/physio-telemetry?source=garmin",
+      },
+    };
+    const calls = [];
+    const onHashChange = createHashChangeHandler({
+      getRegistry: () => registry,
+      getWindow: () => fakeWindow,
+      onModule: (mod, opts) => calls.push({ type: "module", tab: mod.tab, id: mod.id, ...opts }),
+      onTab: (tabId) => calls.push({ type: "tab", tab: tabId }),
+    });
+
+    onHashChange();
+    fakeWindow.location.hash = "#seances/webstrength";
+    onHashChange();
+    fakeWindow.location.hash = "#pilotage";
+    onHashChange();
+    fakeWindow.location.hash = "#javascript:alert(1)";
+    onHashChange();
+
+    assert.deepEqual(calls, [
+      {
+        type: "module",
+        tab: "pilotage",
+        id: "physio-telemetry",
+        queryString: "source=garmin",
+        frameSrc: "./modules/pilotage/physio-telemetry/index.html?source=garmin",
+      },
+      {
+        type: "module",
+        tab: "seances",
+        id: "webstrength",
+        queryString: "",
+        frameSrc: "./modules/seances/webstrength/index.html",
+      },
+      { type: "tab", tab: "pilotage" },
+      { type: "tab", tab: "readiness" },
+    ]);
   });
 });
