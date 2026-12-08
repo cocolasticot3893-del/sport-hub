@@ -21,4 +21,5 @@ URL de production : `https://cocolasticot3893-del.github.io/sport-hub/`
 2. **Saisie unique / Import dans Paramètres Sport Hub** : ouvrir `https://cocolasticot3893-del.github.io/sport-hub/` sur Chrome Pixel → **⚙ Paramètres** → **Importer sauvegarde JSON** (ou saisir les clés une seule fois) → **Enregistrer**.
 3. **Installation icône unique (PWA)** : menu Chrome `⋮` → **Ajouter à l'écran d'accueil / Installer l'application** (une seule icône Sport Hub unifiée).
 4. **Mise à jour MacroDroid (`Garmin Connect` post-sortie)** : remplacer l'URL cible par :
-   `https://cocolasticot3893-del.github.io/sport-hub/#pilotage/physio-telemetry?source=garmin`
+   `https://cocolasticot3893-del.github.io/sport-hub/#pilotage/physio-telemetry?mode=debrief`
+   *(Note : l'alias `?source=garmin` — `#pilotage/physio-telemetry?source=garmin` — est également accepté et déclenche le même mode débrief post-sortie.)*

@@ -1,6 +1,6 @@
 /**
  * Interface Hybride Fast-Track RAS (5 s, 0 IA) + Exception-Only Auto-Commit (15-30 s).
- * - Deep links : ?mode=debrief&target=latest | ?mode=debrief&activity_id=<ID>
+ * - Deep links : ?mode=debrief&target=latest | ?source=garmin | ?mode=debrief&activity_id=<ID>
  * - Voie A : RPE 1-10 + Feel 1-5 + bouton RAS -> PUT immediat sans IA
  * - Voie B : Vocal 1-tap -> Gemini 3.8 Flash -> Auto-Commit immediat + 0 a 2 questions 1-tap
  * - Edition manuelle complete masquee dans le tiroir [Corriger]
@@ -936,6 +936,17 @@ export function closeDebriefView() {
   section.hidden = true;
 }
 
+export function parseDebriefDeepLink(search = "") {
+  const params = new URLSearchParams(search || "");
+  const isDebrief =
+    params.get("mode") === "debrief" || params.get("source") === "garmin";
+  if (!isDebrief) return null;
+  return {
+    target: params.get("target") || "latest",
+    activityId: params.get("activity_id") || null
+  };
+}
+
 export function initDebriefModule() {
   const customFieldsCheck = $("debrief-include-custom-fields");
   const proxyInput = $("debrief-proxy-url");
@@ -1064,12 +1075,9 @@ export function initDebriefModule() {
     renderTagsGrid();
   });
 
-  const params = new URLSearchParams(window.location.search);
-  if (params.get("mode") === "debrief") {
-    openDebriefView({
-      target: params.get("target") || "latest",
-      activityId: params.get("activity_id") || null
-    });
+  const deepLink = parseDebriefDeepLink(window.location.search);
+  if (deepLink) {
+    openDebriefView(deepLink);
   } else {
     refreshPendingBanner();
   }

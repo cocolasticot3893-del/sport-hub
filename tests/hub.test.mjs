@@ -29,6 +29,7 @@ import {
   resolveHashRoute,
   createHashChangeHandler,
 } from "../app.js";
+import { parseDebriefDeepLink } from "../modules/pilotage/physio-telemetry/debrief-ui.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const HUB_ROOT = path.resolve(__dirname, "..");
@@ -675,5 +676,60 @@ describe("app.js — routage par hash & deep-links sécurisés", () => {
       { type: "tab", tab: "pilotage" },
       { type: "tab", tab: "readiness" },
     ]);
+  });
+});
+
+describe("physio-telemetry/debrief-ui.js — alias MacroDroid (?mode=debrief / ?source=garmin)", () => {
+  it("active le mode debrief pour ?mode=debrief et pour l'alias ?source=garmin", () => {
+    assert.deepEqual(parseDebriefDeepLink("?mode=debrief"), {
+      target: "latest",
+      activityId: null,
+    });
+    assert.deepEqual(parseDebriefDeepLink("?source=garmin"), {
+      target: "latest",
+      activityId: null,
+    });
+    assert.deepEqual(parseDebriefDeepLink("?source=garmin&activity_id=i42"), {
+      target: "latest",
+      activityId: "i42",
+    });
+    assert.deepEqual(
+      parseDebriefDeepLink("?mode=debrief&target=recent&activity_id=i7"),
+      {
+        target: "recent",
+        activityId: "i7",
+      }
+    );
+
+    assert.equal(parseDebriefDeepLink(""), null);
+    assert.equal(parseDebriefDeepLink("?mode=other"), null);
+    assert.equal(parseDebriefDeepLink("?source=strava"), null);
+  });
+
+  it("route les deux variantes MacroDroid dans resolveHashRoute vers l'iframe physio-telemetry", () => {
+    const registry = JSON.parse(readUtf8("config/modules.registry.json"));
+    const baseHref = "https://cocolasticot3893-del.github.io/sport-hub/";
+
+    const byMode = resolveHashRoute(
+      "#pilotage/physio-telemetry?mode=debrief",
+      registry,
+      baseHref
+    );
+    assert.equal(byMode.valid, true);
+    assert.equal(
+      byMode.frameSrc,
+      "./modules/pilotage/physio-telemetry/index.html?mode=debrief"
+    );
+
+    const bySource = resolveHashRoute(
+      "#pilotage/physio-telemetry?source=garmin",
+      registry,
+      baseHref
+    );
+    assert.equal(bySource.valid, true);
+    assert.equal(
+      bySource.frameSrc,
+      "./modules/pilotage/physio-telemetry/index.html?source=garmin"
+    );
   });
 });
