@@ -1,0 +1,457 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <meta name="theme-color" content="#090d16">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <title>Handgrip Logger</title>
+  <style>
+    :root {
+      --bg: #090d16;
+      --card: #131b2e;
+      --card-border: #1e293b;
+      --text-main: #f8fafc;
+      --text-muted: #94a3b8;
+      --primary: #0284c7;
+      --primary-hover: #0369a1;
+      --success: #10b981;
+      --warning: #f59e0b;
+      --danger: #ef4444;
+      --accent: #38bdf8;
+    }
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      -webkit-tap-highlight-color: transparent;
+    }
+    body {
+      background-color: var(--bg);
+      color: var(--text-main);
+      display: flex;
+      flex-direction: column;
+      min-height: 100vh;
+      padding: 16px;
+      user-select: none;
+    }
+    header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 20px;
+      padding-top: 4px;
+    }
+    .brand {
+      font-size: 1.1rem;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      color: var(--accent);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .status-badge {
+      font-size: 0.75rem;
+      padding: 4px 10px;
+      border-radius: 9999px;
+      background: #1e293b;
+      color: var(--text-muted);
+      font-weight: 600;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .status-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--warning);
+    }
+    .status-dot.online { background: var(--success); }
+    .status-dot.syncing { background: var(--accent); animation: pulse 1s infinite; }
+    .status-dot.offline { background: var(--danger); }
+    @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.3; } }
+
+    .input-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px;
+      margin-bottom: 16px;
+    }
+    .input-card {
+      background: var(--card);
+      border: 1px solid var(--card-border);
+      border-radius: 16px;
+      padding: 16px 12px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      position: relative;
+    }
+    .input-card.focused {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 1px var(--accent);
+    }
+    .side-label {
+      font-size: 0.8rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--text-muted);
+      margin-bottom: 8px;
+    }
+    .val-input {
+      width: 100%;
+      background: transparent;
+      border: none;
+      outline: none;
+      color: var(--text-main);
+      font-size: 2.4rem;
+      font-weight: 800;
+      text-align: center;
+      line-height: 1.1;
+      padding: 4px 0;
+    }
+    .unit {
+      font-size: 0.75rem;
+      color: var(--text-muted);
+      margin-top: 4px;
+      font-weight: 500;
+    }
+
+    .metrics-panel {
+      background: var(--card);
+      border: 1px solid var(--card-border);
+      border-radius: 16px;
+      padding: 14px 18px;
+      display: flex;
+      justify-content: space-around;
+      margin-bottom: 20px;
+    }
+    .metric-col {
+      text-align: center;
+    }
+    .metric-col .m-label {
+      font-size: 0.7rem;
+      text-transform: uppercase;
+      color: var(--text-muted);
+      margin-bottom: 4px;
+      font-weight: 600;
+    }
+    .metric-col .m-val {
+      font-size: 1.25rem;
+      font-weight: 700;
+      color: var(--text-main);
+    }
+    .asym-flag {
+      color: var(--success);
+      font-weight: 700;
+    }
+    .asym-flag.high {
+      color: var(--warning);
+    }
+
+    .keypad {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 10px;
+      margin-bottom: 16px;
+      flex-grow: 1;
+    }
+    .btn-key {
+      background: var(--card);
+      border: 1px solid var(--card-border);
+      color: var(--text-main);
+      font-size: 1.6rem;
+      font-weight: 600;
+      border-radius: 12px;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      min-height: 58px;
+      cursor: pointer;
+    }
+    .btn-key:active {
+      background: #1e293b;
+      transform: scale(0.97);
+    }
+    .btn-key.action-key {
+      color: var(--accent);
+      font-size: 1.1rem;
+      font-weight: 700;
+    }
+
+    .submit-btn {
+      background: var(--primary);
+      color: #fff;
+      border: none;
+      border-radius: 14px;
+      padding: 16px;
+      font-size: 1.1rem;
+      font-weight: 700;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      gap: 8px;
+      cursor: pointer;
+      box-shadow: 0 4px 14px rgba(2, 132, 199, 0.4);
+    }
+    .submit-btn:active {
+      background: var(--primary-hover);
+      transform: scale(0.98);
+    }
+
+    .modal-overlay {
+      position: fixed;
+      inset: 0;
+      background: rgba(0,0,0,0.8);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+      z-index: 100;
+    }
+    .modal-overlay.active {
+      display: flex;
+    }
+    .modal-content {
+      background: var(--card);
+      border: 1px solid var(--card-border);
+      border-radius: 16px;
+      padding: 20px;
+      width: 100%;
+      max-width: 380px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .modal-content h3 {
+      font-size: 1.1rem;
+      color: var(--accent);
+    }
+    .form-group {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .form-group label {
+      font-size: 0.75rem;
+      color: var(--text-muted);
+    }
+    .form-group input {
+      background: var(--bg);
+      border: 1px solid var(--card-border);
+      padding: 10px;
+      border-radius: 8px;
+      color: #fff;
+      font-size: 0.9rem;
+      outline: none;
+    }
+    .form-group input:focus {
+      border-color: var(--accent);
+    }
+    .modal-actions {
+      display: flex;
+      gap: 8px;
+      margin-top: 8px;
+    }
+    .btn-secondary {
+      flex: 1;
+      padding: 10px;
+      background: #1e293b;
+      border: none;
+      color: #fff;
+      border-radius: 8px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .btn-primary {
+      flex: 1;
+      padding: 10px;
+      background: var(--primary);
+      border: none;
+      color: #fff;
+      border-radius: 8px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+  </style>
+</head>
+<body>
+
+  <header>
+    <div class="brand">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+        <path d="M6 18h12V6H6zM10 10v4M14 10v4"/>
+      </svg>
+      HANDGRIP
+    </div>
+    <div id="cfgBtn" style="cursor: pointer; display: flex; align-items: center; gap: 8px;">
+      <div class="status-badge">
+        <div id="statusDot" class="status-dot"></div>
+        <span id="statusTxt">Attente</span>
+      </div>
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--text-muted)" stroke-width="2">
+        <circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+      </svg>
+    </div>
+  </header>
+
+  <div class="input-grid">
+    <div id="cardL" class="input-card focused" onclick="setActiveInput('L')">
+      <span class="side-label">Gauche</span>
+      <input type="text" id="valL" class="val-input" readonly placeholder="0.0">
+      <span class="unit">kg</span>
+    </div>
+    <div id="cardR" class="input-card" onclick="setActiveInput('R')">
+      <span class="side-label">Droite</span>
+      <input type="text" id="valR" class="val-input" readonly placeholder="0.0">
+      <span class="unit">kg</span>
+    </div>
+  </div>
+
+  <div class="metrics-panel">
+    <div class="metric-col">
+      <div class="m-label">Max Force</div>
+      <div id="metricMax" class="m-val">--</div>
+    </div>
+    <div class="metric-col">
+      <div class="m-label">Moyenne</div>
+      <div id="metricMean" class="m-val">--</div>
+    </div>
+    <div class="metric-col">
+      <div class="m-label">Asymétrie</div>
+      <div id="metricAsym" class="m-val asym-flag">--</div>
+    </div>
+  </div>
+
+  <div class="keypad">
+    <button class="btn-key" onclick="pressKey('1')">1</button>
+    <button class="btn-key" onclick="pressKey('2')">2</button>
+    <button class="btn-key" onclick="pressKey('3')">3</button>
+    <button class="btn-key" onclick="pressKey('4')">4</button>
+    <button class="btn-key" onclick="pressKey('5')">5</button>
+    <button class="btn-key" onclick="pressKey('6')">6</button>
+    <button class="btn-key" onclick="pressKey('7')">7</button>
+    <button class="btn-key" onclick="pressKey('8')">8</button>
+    <button class="btn-key" onclick="pressKey('9')">9</button>
+    <button class="btn-key action-key" onclick="pressKey('.')">.</button>
+    <button class="btn-key" onclick="pressKey('0')">0</button>
+    <button class="btn-key action-key" onclick="pressKey('DEL')">⌫</button>
+  </div>
+
+  <button id="submitBtn" class="submit-btn" onclick="submitEntry()">
+    Enregistrer & Transférer
+  </button>
+
+  <div id="cfgModal" class="modal-overlay">
+    <div class="modal-content">
+      <h3>Paramètres Intervals.icu</h3>
+      <div class="form-group">
+        <label for="cfgAthleteId">Athlete ID (ex: i12345)</label>
+        <input type="text" id="cfgAthleteId" placeholder="iXXXXX">
+      </div>
+      <div class="form-group">
+        <label for="cfgApiKey">API Key</label>
+        <input type="password" id="cfgApiKey" placeholder="Clé Intervals API">
+      </div>
+      <div class="form-group">
+        <label for="cfgFieldL">Custom Field Gauche (Optionnel)</label>
+        <input type="text" id="cfgFieldL" placeholder="ex: handgrip_left">
+      </div>
+      <div class="form-group">
+        <label for="cfgFieldR">Custom Field Droite (Optionnel)</label>
+        <input type="text" id="cfgFieldR" placeholder="ex: handgrip_right">
+      </div>
+      <div class="modal-actions">
+        <button class="btn-secondary" onclick="closeConfig()">Annuler</button>
+        <button class="btn-primary" onclick="saveConfig()">Sauvegarder</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+  <script defer src="../../../shared/gemini-help-widget.js"></script>
+  <script>
+    (function () {
+      function initHelpWidget() {
+        if (!window.GeminiHelpWidget) return;
+        window.GeminiHelpWidget.init({
+          appName: "Handgrip Logger",
+          appSubtitle: "Force de préhension bilatérale & Sync Intervals.icu",
+          mode: "client",
+          manual: {
+            summary: "PWA de saisie rapide de la force de préhension (Gauche / Droite en kg) avec calcul d'asymétrie temps réel et file d'attente hors-ligne vers Intervals.icu Wellness.",
+            sections: [
+              {
+                icon: "⚙️",
+                title: "Configuration Intervals.icu",
+                items: [
+                  "Cliquer sur ⚙️ en haut à droite pour saisir Athlete ID (ex: i12345) et API Key.",
+                  "Champs optionnels Custom Field Gauche / Droite (ex: handgrip_left, handgrip_right) sauvegardés dans handgrip_cfg."
+                ]
+              },
+              {
+                icon: "✊",
+                title: "Protocole de Saisie Rapide",
+                items: [
+                  "Toucher Gauche ou Droite et saisir via le pavé numérique tactile à retour haptique.",
+                  "Passage automatique vers Droite (150 ms) après saisie d'une décimale à Gauche.",
+                  "Calcul instantané : Max Force (kg), Moyenne (kg) et Asymétrie (% ; alerte ambre si > 10 %)."
+                ]
+              },
+              {
+                icon: "📡",
+                title: "Synchronisation Hors-Ligne",
+                items: [
+                  "Enregistrer & Transférer envoie un PUT Wellness avec résumé dans comments et Custom Fields.",
+                  "Hors-ligne, la mesure reste en file d'attente (handgrip_queue_v1) et part automatiquement au retour réseau."
+                ]
+              }
+            ],
+            quickQuestions: [
+              "Comment fonctionne le passage auto Gauche → Droite ?",
+              "Que signifie une asymétrie supérieure à 10 % ?",
+              "Comment sont envoyées les données à Intervals.icu ?"
+            ]
+          },
+          quickActions: [
+            "Interprète ma saisie actuelle et l'asymétrie",
+            "Explique le protocole de mesure matinale fiable",
+            "Vérifier pourquoi la file d'attente est en attente"
+          ],
+          systemPrompt: "Tu es l'assistant de Handgrip Logger. Aide l'utilisateur sur la saisie Gauche/Droite, le calcul Max/Moyenne/Asymétrie (seuil d'alerte > 10 %), la configuration Intervals.icu Wellness et l'interprétation neuromusculaire matinale.",
+          getContext: function () {
+            var valL = document.getElementById("valL") ? document.getElementById("valL").value : "";
+            var valR = document.getElementById("valR") ? document.getElementById("valR").value : "";
+            var mMax = document.getElementById("metricMax") ? document.getElementById("metricMax").textContent : "--";
+            var mMean = document.getElementById("metricMean") ? document.getElementById("metricMean").textContent : "--";
+            var mAsym = document.getElementById("metricAsym") ? document.getElementById("metricAsym").textContent : "--";
+            var status = document.getElementById("statusTxt") ? document.getElementById("statusTxt").textContent : "";
+            var qLen = 0;
+            try {
+              var q = JSON.parse(localStorage.getItem("handgrip_queue_v1") || "[]");
+              if (Array.isArray(q)) qLen = q.length;
+            } catch (_e) {}
+            return [
+              "Saisie en cours -> Gauche: " + (valL || "--") + " kg | Droite: " + (valR || "--") + " kg",
+              "Métriques -> Max: " + mMax + " | Moyenne: " + mMean + " | Asymétrie: " + mAsym,
+              "Statut sync: " + status + " | Éléments en attente: " + qLen
+            ].join("\n");
+          }
+        });
+      }
+      if (document.readyState === "loading") {
+        document.addEventListener("DOMContentLoaded", initHelpWidget, { once: true });
+      } else if (window.GeminiHelpWidget) {
+        initHelpWidget();
+      } else {
+        window.addEventListener("load", initHelpWidget, { once: true });
+      }
+    })();
+  </script>
+</body>
+</html>

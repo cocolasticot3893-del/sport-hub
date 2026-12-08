@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#0b1220" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <title>Sport Hub — Écosystème Biométrie & Endurance</title>
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="icon" href="./icon.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="./styles.css" />
+  <script defer src="./shared/errorGuard.js"></script>
+</head>
+<body>
+  <div id="global-error-banner" class="error-banner" role="alert" hidden></div>
+
+  <header class="hub-header">
+    <div class="hub-header-inner">
+      <div class="hub-brand">
+        <img class="hub-logo" src="./icon.svg" alt="" width="28" height="28" />
+        <div class="hub-titles">
+          <h1 id="hubActiveTitle" class="hub-title">Sport Hub — Accueil Readiness</h1>
+          <p id="hubActiveSubtitle" class="hub-subtitle">Couche 1 — Évaluation matinale SNA / SNC / Tendon</p>
+        </div>
+      </div>
+      <div class="hub-header-actions">
+        <span id="hubStatusPill" class="status-pill" data-state="warn" aria-live="polite">
+          <span class="status-dot" aria-hidden="true"></span>
+          <span id="hubStatusText">Coffre-fort incomplet</span>
+        </span>
+        <button id="btnOpenSettings" type="button" class="btn btn-sm" aria-haspopup="dialog">
+          ⚙ Paramètres
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <nav class="subnav-bar" aria-label="Modules de l'onglet actif">
+    <div id="subnavPills" class="subnav-pills"></div>
+  </nav>
+
+  <main class="hub-main">
+    <section id="dashboardView" class="dashboard-view" aria-label="Tableau de bord">
+      <article id="readinessSummaryCard" class="section-card">
+        <div class="section-head">
+          <h2 class="section-title">Accueil Readiness — État SNA / SNC / Tendon</h2>
+          <span id="ledgerUpdatedAt" class="section-meta">Aucune mesure enregistrée</span>
+        </div>
+        <div id="readinessFlagsGrid" class="flags-grid"></div>
+      </article>
+
+      <article class="section-card">
+        <div class="section-head">
+          <h2 id="tabModulesHeading" class="section-title">Modules disponibles</h2>
+          <span id="tabModulesMeta" class="section-meta"></span>
+        </div>
+        <div id="tabModulesGrid" class="modules-grid"></div>
+      </article>
+    </section>
+
+    <section id="moduleStage" class="module-stage" hidden aria-label="Module actif">
+      <iframe
+        id="moduleFrame"
+        class="module-frame"
+        title="Module Sport Hub"
+        loading="eager"
+      ></iframe>
+    </section>
+  </main>
+
+  <nav class="bottom-nav" aria-label="Navigation principale">
+    <div id="bottomNavInner" class="bottom-nav-inner"></div>
+  </nav>
+
+  <div id="settingsBackdrop" class="modal-backdrop" hidden>
+    <section
+      class="modal-dialog"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="settingsModalTitle"
+    >
+      <header class="modal-head">
+        <h2 id="settingsModalTitle" class="modal-title">Coffre-fort unifié (GLOBAL_ATHLETE_VAULT_V1)</h2>
+        <button id="btnCloseSettings" type="button" class="btn btn-ghost btn-sm" aria-label="Fermer">✕</button>
+      </header>
+      <form id="vaultForm" class="modal-body" autocomplete="off">
+        <p class="modal-note">
+          Stockage 100 % local au navigateur partagé entre tous les modules sur cette origine. Aucune clé n'est codée en dur.
+        </p>
+        <div class="field">
+          <label for="vAthleteId">Intervals.icu — Athlete ID</label>
+          <input id="vAthleteId" name="INTERVALS_ATHLETE_ID" type="text" placeholder="ex: i123456 ou 0" />
+        </div>
+        <div class="field">
+          <label for="vIntervalsKey">Intervals.icu — API Key</label>
+          <input id="vIntervalsKey" name="INTERVALS_API_KEY" type="password" placeholder="Clé API Intervals.icu" />
+        </div>
+        <div class="field">
+          <label for="vGeminiKey">Gemini — API Key (Assistant &amp; Aide)</label>
+          <input id="vGeminiKey" name="GEMINI_API_KEY" type="password" placeholder="AIza..." />
+        </div>
+        <div class="field">
+          <label for="vLlmModel">Modèle LLM par défaut</label>
+          <input id="vLlmModel" name="LLM_MODEL" type="text" placeholder="gemini-3.5-flash" />
+        </div>
+        <div class="field">
+          <label for="vDriveUrl">Webhook Google Drive (Apps Script HTTPS)</label>
+          <input id="vDriveUrl" name="DRIVE_WEBHOOK_URL" type="url" placeholder="https://script.google.com/macros/s/.../exec" />
+        </div>
+        <div class="field">
+          <label for="vDriveSecret">Secret Webhook Google Drive</label>
+          <input id="vDriveSecret" name="DRIVE_WEBHOOK_SECRET" type="password" placeholder="Secret partagé optionnel" />
+        </div>
+        <div class="migration-box" role="group" aria-labelledby="migrationBoxTitle">
+          <p id="migrationBoxTitle" class="migration-title">
+            Migration Pixel / Sauvegarde JSON (<code>GLOBAL_ATHLETE_VAULT_V1</code> + <code>ECOSYSTEM_ACTIVITY_LEDGER_V1</code>)
+          </p>
+          <label class="checkbox-row" for="chkIncludeApiKeys">
+            <input id="chkIncludeApiKeys" type="checkbox" />
+            <span>Inclure les clés API</span>
+          </label>
+          <div class="migration-actions">
+            <button id="btnExportBackup" type="button" class="btn btn-sm">Exporter sauvegarde JSON</button>
+            <button id="btnImportBackup" type="button" class="btn btn-sm">Importer sauvegarde JSON</button>
+            <input id="importBackupInput" type="file" accept="application/json,.json" hidden />
+          </div>
+        </div>
+        <p id="vaultFeedback" class="modal-feedback" aria-live="polite"></p>
+        <div class="modal-actions">
+          <button id="btnCancelSettings" type="button" class="btn btn-ghost btn-sm">Fermer</button>
+          <button type="submit" class="btn btn-primary btn-sm">Enregistrer</button>
+        </div>
+      </form>
+    </section>
+  </div>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

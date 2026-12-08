@@ -1,0 +1,1112 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <meta name="theme-color" content="#000000">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <title>NeuroReadiness 90s — PVT-B & Stroop</title>
+
+  <style>
+    :root {
+      --bg: #000000;
+      --card: #0d0f12;
+      --border: #1f242d;
+      --text: #f0f4f8;
+      --muted: #7a869a;
+      --accent: #00e676;
+      --warn: #ffb300;
+      --danger: #ff1744;
+      --blue: #2979ff;
+    }
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      user-select: none;
+      -webkit-user-select: none;
+      -webkit-touch-callout: none;
+      touch-action: manipulation;
+    }
+    html, body {
+      width: 100%;
+      height: 100%;
+      background-color: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, monospace;
+      overflow-x: clip;
+      display: flex;
+      flex-direction: column;
+    }
+    header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 10px 14px;
+      background: var(--card);
+      border-bottom: 1px solid var(--border);
+      font-size: 12px;
+      font-weight: 600;
+    }
+    .badge {
+      padding: 4px 8px;
+      border-radius: 6px;
+      font-family: monospace;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .badge-ok { background: rgba(0, 230, 118, 0.15); color: var(--accent); border: 1px solid var(--accent); }
+    .badge-warn { background: rgba(255, 23, 68, 0.2); color: var(--danger); border: 1px solid var(--danger); animation: pulse 1s infinite; }
+    @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.5; } }
+
+    .icon-btn {
+      background: transparent;
+      border: 1px solid var(--border);
+      color: var(--text);
+      padding: 6px 10px;
+      border-radius: 6px;
+      font-size: 13px;
+      cursor: pointer;
+    }
+    main {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      padding: 14px;
+      overflow-y: auto;
+      position: relative;
+    }
+    .screen { display: none; flex-direction: column; height: 100%; justify-content: space-between; }
+    .screen.active { display: flex; }
+
+    #hz-alert {
+      background: rgba(255, 23, 68, 0.12);
+      border: 1px solid var(--danger);
+      border-radius: 10px;
+      padding: 12px;
+      margin-bottom: 12px;
+      display: none;
+    }
+    #hz-alert h4 { color: var(--danger); font-size: 14px; margin-bottom: 4px; }
+    #hz-alert p { font-size: 12px; color: var(--text); line-height: 1.4; margin-bottom: 8px; }
+
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 14px;
+      margin-bottom: 12px;
+    }
+    .card h3 { font-size: 15px; margin-bottom: 6px; color: var(--text); }
+    .card p { font-size: 12px; color: var(--muted); line-height: 1.4; }
+    .metrics-grid {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 10px;
+      margin-top: 8px;
+    }
+    .metric-box {
+      background: #060709;
+      border: 1px solid var(--border);
+      padding: 10px;
+      border-radius: 8px;
+      text-align: center;
+    }
+    .metric-val { font-size: 20px; font-weight: 700; font-family: monospace; color: var(--accent); }
+    .metric-lbl { font-size: 11px; color: var(--muted); margin-top: 2px; }
+
+    .btn-primary {
+      width: 100%;
+      padding: 18px;
+      border-radius: 12px;
+      border: none;
+      background: var(--accent);
+      color: #000;
+      font-size: 16px;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+      cursor: pointer;
+    }
+    .btn-primary:disabled {
+      background: #1f242d;
+      color: #555e6d;
+      cursor: not-allowed;
+    }
+    .btn-secondary {
+      width: 100%;
+      padding: 12px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--card);
+      color: var(--text);
+      font-size: 13px;
+      font-weight: 600;
+      margin-top: 8px;
+      cursor: pointer;
+    }
+
+    #test-progress-bar {
+      width: 100%;
+      height: 4px;
+      background: var(--border);
+      margin-bottom: 10px;
+      border-radius: 2px;
+      overflow: hidden;
+    }
+    #test-progress-fill { height: 100%; width: 0%; background: var(--accent); }
+    #test-header-info {
+      display: flex;
+      justify-content: space-between;
+      font-size: 12px;
+      color: var(--muted);
+      font-family: monospace;
+      margin-bottom: 8px;
+    }
+    #stimulus-zone {
+      flex: 1;
+      background: #050608;
+      border: 2px solid var(--border);
+      border-radius: 16px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      position: relative;
+      touch-action: none;
+    }
+    #pvt-counter {
+      font-size: 64px;
+      font-weight: 800;
+      font-family: monospace;
+      color: var(--warn);
+      letter-spacing: -1px;
+    }
+    #stroop-word {
+      font-size: 54px;
+      font-weight: 900;
+      letter-spacing: 2px;
+      text-transform: uppercase;
+      display: none;
+    }
+    #feedback-msg {
+      position: absolute;
+      bottom: 24px;
+      font-size: 15px;
+      font-family: monospace;
+      font-weight: 700;
+    }
+
+    #stroop-pad {
+      display: none;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 12px;
+      margin-top: 14px;
+      height: 170px;
+    }
+    .stroop-btn {
+      background: #12151c;
+      border: 2px solid #2a3140;
+      border-radius: 14px;
+      color: #e2e8f0;
+      font-size: 20px;
+      font-weight: 800;
+      letter-spacing: 1px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      touch-action: none;
+    }
+    .stroop-btn:active {
+      background: #242b38;
+      border-color: var(--text);
+    }
+
+    .form-group { margin-bottom: 12px; }
+    .form-group label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+    .form-group input {
+      width: 100%;
+      padding: 10px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: #060709;
+      color: var(--text);
+      font-family: monospace;
+      font-size: 13px;
+    }
+    .status-log {
+      font-family: monospace;
+      font-size: 12px;
+      padding: 10px;
+      border-radius: 8px;
+      background: #060709;
+      border: 1px solid var(--border);
+      margin-top: 10px;
+      white-space: pre-wrap;
+    }
+    body.test-active #gemini-help-widget-host { display: none !important; }
+    #macro-diag { margin-top: 8px; font-size: 0.78rem; color: #cbd5e1; background: rgba(0,0,0,0.28); padding: 8px; border-radius: 6px; display: none; white-space: pre-line; font-family: monospace; }
+  </style>
+</head>
+<body>
+
+  <header>
+    <div>
+      <span id="hz-badge" class="badge badge-warn">CALIBRATION Hz...</span>
+      <span id="frame-time" style="color:var(--muted); margin-left:6px; font-family:monospace;">-- ms</span>
+    </div>
+    <button class="icon-btn" id="btn-settings" onclick="toggleScreen('screen-settings')">⚙️ API & Macro</button>
+  </header>
+
+  <main>
+    <!-- ÉCRAN 1 : ACCUEIL -->
+    <div id="screen-home" class="screen active">
+      <div>
+        <div id="hz-alert">
+          <h4>⚠️ ÉCRAN BRIDÉ À 60 Hz (ÉCONOMIE D'ÉNERGIE ACTIF)</h4>
+          <p>Désactive l'économiseur d'énergie pour passer en 90 Hz (Pixel 7) ou 120 Hz (Pixel 8).</p>
+          <div style="display:flex; gap:8px;">
+            <button class="btn-secondary" style="margin-top:0; border-color:var(--accent); color:var(--accent);" onclick="triggerMacroDroid('on')">⚡ Forcer 90/120Hz via MacroDroid</button>
+            <button class="btn-secondary" style="margin-top:0;" onclick="bypassHzLock()">Ignorer (60Hz)</button>
+          </div>
+          <div id="macro-diag"></div>
+        </div>
+
+        <div class="card">
+          <h3>Protocole Matinal "Combo 90s"</h3>
+          <p>Exécuter dans la même posture (après HRV & Handgrip). Garder le pouce à 5 mm de l'écran.</p>
+          <div class="metrics-grid">
+            <div class="metric-box">
+              <div class="metric-val" id="home-base-pvt">-- ms</div>
+              <div class="metric-lbl">Baseline PVT (28j)</div>
+            </div>
+            <div class="metric-box">
+              <div class="metric-val" id="home-base-ies">-- ms</div>
+              <div class="metric-lbl">Baseline Stroop IES (28j)</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3>Architecture Neuro-Métrologique</h3>
+          <p>• <b>Phase 1 (60s) :</b> NASA PVT-B (ISI aléatoire 1,5–3,5s, seuil Lapse 355 ms).<br>
+             • <b>Phase 2 (30s) :</b> Stroop Dynamique Incongruent (boutons mélangés à chaque essai).</p>
+        </div>
+      </div>
+
+      <div>
+        <button id="btn-start" class="btn-primary" disabled onclick="startComboProtocol()">Attente Verrouillage 90/120 Hz...</button>
+      </div>
+    </div>
+
+    <!-- ÉCRAN 2 : ZONE DE TEST HAUTE FRÉQUENCE -->
+    <div id="screen-test" class="screen">
+      <div>
+        <div id="test-progress-bar"><div id="test-progress-fill"></div></div>
+        <div id="test-header-info">
+          <span id="phase-title">PHASE 1/2 : NASA PVT-B (60s)</span>
+          <span id="trial-counter">Essai #0</span>
+        </div>
+      </div>
+
+      <div id="stimulus-zone">
+        <div id="pvt-counter">PRÊT</div>
+        <div id="stroop-word">ROUGE</div>
+        <div id="feedback-msg"></div>
+      </div>
+
+      <div id="stroop-pad">
+        <div class="stroop-btn" data-idx="0"></div>
+        <div class="stroop-btn" data-idx="1"></div>
+        <div class="stroop-btn" data-idx="2"></div>
+        <div class="stroop-btn" data-idx="3"></div>
+      </div>
+    </div>
+
+    <!-- ÉCRAN 3 : RÉSULTATS & PUSH -->
+    <div id="screen-results" class="screen">
+      <div style="overflow-y:auto;">
+        <div class="card">
+          <h3>Bilan Cortical du Jour</h3>
+          <div class="metrics-grid">
+            <div class="metric-box">
+              <div class="metric-val" id="res-zscore">--</div>
+              <div class="metric-lbl">Readiness Z-Score</div>
+            </div>
+            <div class="metric-box">
+              <div class="metric-val" id="res-pvt-med">-- ms</div>
+              <div class="metric-lbl">PVT-B Médian</div>
+            </div>
+            <div class="metric-box">
+              <div class="metric-val" id="res-pvt-speed">--</div>
+              <div class="metric-lbl">Vitesse 1/RT (s⁻¹)</div>
+            </div>
+            <div class="metric-box">
+              <div class="metric-val" id="res-lapses">--</div>
+              <div class="metric-lbl">Lapses (>355ms) / Faux</div>
+            </div>
+            <div class="metric-box">
+              <div class="metric-val" id="res-stroop-ies">-- ms</div>
+              <div class="metric-lbl">Stroop IES (Exécutif)</div>
+            </div>
+            <div class="metric-box">
+              <div class="metric-val" id="res-stroop-acc">-- %</div>
+              <div class="metric-lbl">Précision Stroop</div>
+            </div>
+          </div>
+          <div id="sync-log" class="status-log">Envoi vers Intervals.icu en cours...</div>
+        </div>
+      </div>
+
+      <div>
+        <button class="btn-primary" onclick="pushToIntervals()">🔄 Renvoyer vers Intervals.icu</button>
+        <button class="btn-secondary" onclick="exportHistoryCSV()">📥 Exporter Historique Local (CSV)</button>
+        <button class="btn-secondary" onclick="toggleScreen('screen-home')">Retour Accueil</button>
+      </div>
+    </div>
+
+    <!-- ÉCRAN 4 : PARAMÈTRES -->
+    <div id="screen-settings" class="screen">
+      <div style="overflow-y:auto;">
+        <div class="card">
+          <h3>Connexion API Intervals.icu</h3>
+          <div class="form-group">
+            <label>Athlete ID (ex: i123456)</label>
+            <input type="text" id="cfg-athlete" placeholder="i123456">
+          </div>
+          <div class="form-group">
+            <label>Clé API</label>
+            <input type="password" id="cfg-apikey" placeholder="Ta clé API Intervals.icu">
+          </div>
+          <div class="form-group">
+            <label>Noms des Custom Wellness Fields (séparés par virgule)</label>
+            <input type="text" id="cfg-fields" value="PvtMedian,PvtLapses,StroopIES,CognitiveZ">
+          </div>
+          <div class="form-group">
+            <label>Ajouter aussi un résumé dans le champ Comments (oui/non)</label>
+            <input type="text" id="cfg-comment" value="oui">
+          </div>
+        </div>
+
+        <div class="card">
+          <h3>Automatisation MacroDroid</h3>
+          <div class="form-group">
+            <label>Webhook Ouverture (Coupe Éco -> 90/120 Hz)</label>
+            <input type="text" id="cfg-macro-on" value="http://127.0.0.1:8765/perf_on">
+          </div>
+          <div class="form-group">
+            <label>Webhook Fin de Test (Réactive Éco)</label>
+            <input type="text" id="cfg-macro-off" value="http://127.0.0.1:8765/perf_off">
+          </div>
+          <div class="form-group">
+            <label>Durée PVT-B (s) / Stroop (s)</label>
+            <input type="text" id="cfg-durations" value="60,30">
+          </div>
+        </div>
+      </div>
+
+      <div>
+        <button class="btn-primary" onclick="saveSettings()">Enregistrer Configuration</button>
+        <button class="btn-secondary" onclick="toggleScreen('screen-home')">Fermer</button>
+      </div>
+    </div>
+  </main>
+
+<script>
+let detectedHz = 60;
+let manualHzBypass = false;
+let wakeLock = null;
+
+function runDisplayHzProbe() {
+  let frames = 0;
+  let startTime = performance.now();
+
+  function sampleFrame(now) {
+    frames++;
+    if (frames <= 45) {
+      requestAnimationFrame(sampleFrame);
+    } else {
+      const avgFrameMs = (now - startTime) / frames;
+      lastMeasuredFrameMs = avgFrameMs;
+      detectedHz = Math.round(1000 / avgFrameMs);
+      updateHzStatusUI(detectedHz, avgFrameMs);
+      if (document.getElementById('screen-home').classList.contains('active')) {
+        setTimeout(runDisplayHzProbe, 2500);
+      }
+    }
+  }
+  requestAnimationFrame(sampleFrame);
+}
+
+function updateHzStatusUI(hz, frameMs) {
+  const badge = document.getElementById('hz-badge');
+  const ft = document.getElementById('frame-time');
+  const alertBox = document.getElementById('hz-alert');
+  const startBtn = document.getElementById('btn-start');
+
+  ft.textContent = frameMs.toFixed(1) + ' ms/trame';
+
+  if (hz >= 75 || manualHzBypass) {
+    badge.className = 'badge badge-ok';
+    badge.textContent = hz >= 75 ? `⚡ ${hz} Hz VERROUILLÉ` : `⚠️ ${hz} Hz (FORCÉ)`;
+    alertBox.style.display = 'none';
+    startBtn.disabled = false;
+    startBtn.textContent = 'DÉMARRER LE PROTOCOLE (90s)';
+  } else {
+    badge.className = 'badge badge-warn';
+    badge.textContent = `⚠️ ${hz} Hz (BRIDÉ ÉCO)`;
+    alertBox.style.display = 'block';
+    startBtn.disabled = true;
+    startBtn.textContent = 'DÉSACTIVER MODE ÉCO POUR DÉMARRER';
+  }
+}
+
+function bypassHzLock() {
+  manualHzBypass = true;
+  updateHzStatusUI(detectedHz, 1000 / detectedHz);
+}
+
+let ecoDisabledForTest = false;
+let lastMeasuredFrameMs = 16.7;
+
+function measureDisplayHzOnce() {
+  return new Promise((resolve) => {
+    let frames = 0;
+    const startTime = performance.now();
+    function sample(now) {
+      frames++;
+      if (frames <= 45) {
+        requestAnimationFrame(sample);
+      } else {
+        const avgFrameMs = (now - startTime) / frames;
+        const hz = Math.round(1000 / avgFrameMs);
+        lastMeasuredFrameMs = avgFrameMs;
+        detectedHz = hz;
+        updateHzStatusUI(hz, avgFrameMs);
+        resolve({ hz, frameMs: avgFrameMs });
+      }
+    }
+    requestAnimationFrame(sample);
+  });
+}
+
+function setMacroDiag(msg) {
+  const el = document.getElementById('macro-diag');
+  if (el) {
+    el.style.display = 'block';
+    el.textContent = msg;
+  }
+  console.info('[NeuroReadiness][MacroDroid]', msg);
+}
+
+async function triggerMacroDroid(mode, { isUserAction = true } = {}) {
+  const cfg = getSettings();
+  const url = mode === 'on' ? cfg.macroOn : cfg.macroOff;
+  const beforeHz = detectedHz;
+  const beforeMs = lastMeasuredFrameMs.toFixed(1);
+
+  if (!url) {
+    if (isUserAction) {
+      setMacroDiag(`Avant : ${beforeHz} Hz (${beforeMs} ms/trame)\nStatut : URL MacroDroid (${mode}) non configurée dans ⚙️ API & Macro.`);
+    }
+    return false;
+  }
+
+  try {
+    if (isUserAction && mode === 'on') {
+      setMacroDiag(`Avant : ${beforeHz} Hz (${beforeMs} ms/trame)\nEnvoi webhook MacroDroid (${mode})...`);
+    }
+    await fetch(url, { mode: 'no-cors', cache: 'no-store', keepalive: true });
+    if (mode === 'on') {
+      ecoDisabledForTest = true;
+      await new Promise((r) => setTimeout(r, 800));
+      const after = await measureDisplayHzOnce();
+      const statusNote = after.hz >= 75
+        ? 'OK : passage haute fréquence détecté.'
+        : 'Toujours bridé (~60 Hz) : vérifie MacroDroid, permissions ou économiseur système.';
+      if (isUserAction) {
+        setMacroDiag(`Avant : ${beforeHz} Hz (${beforeMs} ms/trame)\nWebhook envoyé (no-cors) → Après : ${after.hz} Hz (${after.frameMs.toFixed(1)} ms/trame)\n${statusNote}`);
+      }
+    } else if (mode === 'off') {
+      ecoDisabledForTest = false;
+    }
+    return true;
+  } catch (e) {
+    if (isUserAction) {
+      setMacroDiag(`Avant : ${beforeHz} Hz (${beforeMs} ms/trame)\nÉchec webhook (${mode}) : ${e.message || e}`);
+    }
+    return false;
+  }
+}
+
+function restoreEcoModeIfNeeded() {
+  if (ecoDisabledForTest) {
+    return triggerMacroDroid('off', { isUserAction: false });
+  }
+  return Promise.resolve(false);
+}
+
+const COLORS = [
+  { name: 'ROUGE', hex: '#ff1744' },
+  { name: 'BLEU',  hex: '#2979ff' },
+  { name: 'VERT',  hex: '#00e676' },
+  { name: 'JAUNE', hex: '#ffea00' }
+];
+
+let protocolState = 'IDLE';
+let phaseStartTime = 0;
+let stimTimestamp = 0;
+let pvtTimerId = null;
+let animCounterId = null;
+
+let pvtRTs = [];
+let pvtLapses = 0;
+let pvtFalseStarts = 0;
+
+let stroopRTs = [];
+let stroopErrors = 0;
+let stroopTotal = 0;
+let currentStroopTarget = null;
+let currentButtonMapping = [];
+
+function getDurations() {
+  const raw = (getSettings().durations || '60,30').split(',');
+  return {
+    pvtMs: (parseInt(raw[0], 10) || 60) * 1000,
+    stroopMs: (parseInt(raw[1], 10) || 30) * 1000
+  };
+}
+
+function startComboProtocol() {
+  if ('wakeLock' in navigator) navigator.wakeLock.request('screen').then(wl => wakeLock = wl).catch(()=>{});
+  toggleScreen('screen-test');
+
+  pvtRTs = [];
+  pvtLapses = 0;
+  pvtFalseStarts = 0;
+  stroopRTs = [];
+  stroopErrors = 0;
+  stroopTotal = 0;
+
+  document.getElementById('stroop-pad').style.display = 'none';
+  document.getElementById('stroop-word').style.display = 'none';
+  document.getElementById('pvt-counter').style.display = 'block';
+  document.getElementById('phase-title').textContent = 'PHASE 1/2 : NASA PVT-B';
+
+  phaseStartTime = performance.now();
+  scheduleNextPvtTrial();
+}
+
+function scheduleNextPvtTrial() {
+  const { pvtMs } = getDurations();
+  const elapsed = performance.now() - phaseStartTime;
+
+  if (elapsed >= pvtMs) {
+    transitionToStroopPhase();
+    return;
+  }
+
+  document.getElementById('test-progress-fill').style.width = `${Math.min(100, (elapsed / pvtMs) * 50)}%`;
+  document.getElementById('trial-counter').textContent = `Valides: ${pvtRTs.length}`;
+
+  protocolState = 'PVT_WAIT';
+  const counterEl = document.getElementById('pvt-counter');
+  counterEl.textContent = '+';
+  counterEl.style.color = '#3b4252';
+  document.getElementById('feedback-msg').textContent = '';
+
+  const isi = 1500 + Math.random() * 2000;
+  pvtTimerId = setTimeout(() => {
+    requestAnimationFrame((frameTime) => {
+      if (protocolState !== 'PVT_WAIT') return;
+      protocolState = 'PVT_STIM';
+      stimTimestamp = frameTime;
+      counterEl.style.color = '#ffb300';
+      updatePvtLiveCounter();
+    });
+  }, isi);
+}
+
+function updatePvtLiveCounter() {
+  if (protocolState !== 'PVT_STIM') return;
+  const elapsed = Math.round(performance.now() - stimTimestamp);
+  document.getElementById('pvt-counter').textContent = elapsed;
+  animCounterId = requestAnimationFrame(updatePvtLiveCounter);
+}
+
+document.getElementById('stimulus-zone').addEventListener('pointerdown', (ev) => {
+  ev.preventDefault();
+  const tapTime = performance.now();
+
+  if (protocolState === 'PVT_WAIT') {
+    clearTimeout(pvtTimerId);
+    pvtFalseStarts++;
+    showFeedback('FAUX DÉPART !', '#ff1744');
+    protocolState = 'PVT_LOCK';
+    setTimeout(scheduleNextPvtTrial, 700);
+  } else if (protocolState === 'PVT_STIM') {
+    cancelAnimationFrame(animCounterId);
+    const rt = tapTime - stimTimestamp;
+    protocolState = 'PVT_LOCK';
+
+    if (rt < 100) {
+      pvtFalseStarts++;
+      showFeedback(`ANTICIPATION (${Math.round(rt)} ms)`, '#ff1744');
+    } else {
+      pvtRTs.push(rt);
+      if (rt > 355) {
+        pvtLapses++;
+        showFeedback(`${Math.round(rt)} ms (LAPSE >355ms)`, '#ffb300');
+      } else {
+        showFeedback(`${Math.round(rt)} ms`, '#00e676');
+      }
+    }
+    document.getElementById('pvt-counter').textContent = Math.round(rt);
+    setTimeout(scheduleNextPvtTrial, 450);
+  }
+}, { passive: false });
+
+function showFeedback(text, color) {
+  const fb = document.getElementById('feedback-msg');
+  fb.textContent = text;
+  fb.style.color = color;
+}
+
+function transitionToStroopPhase() {
+  protocolState = 'TRANSITION';
+  document.getElementById('phase-title').textContent = 'PHASE 2/2 : STROOP DYNAMIQUE (ACC)';
+  const counterEl = document.getElementById('pvt-counter');
+  counterEl.style.color = '#00e676';
+  counterEl.style.fontSize = '24px';
+  counterEl.textContent = 'STROOP DANS 2s : CLIQUE LA COULEUR DE L\'ENCRE';
+  showFeedback('', '#fff');
+
+  setTimeout(() => {
+    counterEl.style.display = 'none';
+    counterEl.style.fontSize = '64px';
+    document.getElementById('stroop-word').style.display = 'block';
+    document.getElementById('stroop-pad').style.display = 'grid';
+    phaseStartTime = performance.now();
+    nextStroopTrial();
+  }, 2200);
+}
+
+function shuffleArray(arr) {
+  const copy = [...arr];
+  for (let i = copy.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [copy[i], copy[j]] = [copy[j], copy[i]];
+  }
+  return copy;
+}
+
+function nextStroopTrial() {
+  const { stroopMs } = getDurations();
+  const elapsed = performance.now() - phaseStartTime;
+
+  if (elapsed >= stroopMs) {
+    finishProtocol();
+    return;
+  }
+
+  document.getElementById('test-progress-fill').style.width = `${50 + Math.min(50, (elapsed / stroopMs) * 50)}%`;
+  document.getElementById('trial-counter').textContent = `Essais: ${stroopTotal}`;
+
+  const inkColor = COLORS[Math.floor(Math.random() * COLORS.length)];
+  const otherWords = COLORS.filter(c => c.name !== inkColor.name);
+  const wordText = otherWords[Math.floor(Math.random() * otherWords.length)];
+
+  currentStroopTarget = inkColor.name;
+  currentButtonMapping = shuffleArray(COLORS);
+  
+  const buttons = document.querySelectorAll('.stroop-btn');
+  buttons.forEach((btn, idx) => {
+    btn.textContent = currentButtonMapping[idx].name;
+  });
+
+  const wordEl = document.getElementById('stroop-word');
+  wordEl.style.visibility = 'hidden';
+
+  setTimeout(() => {
+    requestAnimationFrame((frameTime) => {
+      wordEl.textContent = wordText.name;
+      wordEl.style.color = inkColor.hex;
+      wordEl.style.visibility = 'visible';
+      stimTimestamp = frameTime;
+      protocolState = 'STROOP_ACTIVE';
+    });
+  }, 140);
+}
+
+document.querySelectorAll('.stroop-btn').forEach(btn => {
+  btn.addEventListener('pointerdown', (ev) => {
+    ev.preventDefault();
+    if (protocolState !== 'STROOP_ACTIVE') return;
+    const tapTime = performance.now();
+    protocolState = 'STROOP_LOCK';
+
+    const rt = tapTime - stimTimestamp;
+    const idx = parseInt(btn.getAttribute('data-idx'), 10);
+    const chosenName = currentButtonMapping[idx].name;
+
+    stroopTotal++;
+    if (chosenName === currentStroopTarget && rt >= 120) {
+      stroopRTs.push(rt);
+      showFeedback(`${Math.round(rt)} ms`, '#00e676');
+    } else {
+      stroopErrors++;
+      showFeedback('ERREUR INTERFÉRENCE', '#ff1744');
+    }
+    nextStroopTrial();
+  }, { passive: false });
+});
+
+function computeMedian(values) {
+  if (!values.length) return 0;
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 !== 0 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+}
+
+let lastSessionMetrics = null;
+
+function finishProtocol() {
+  protocolState = 'DONE';
+  if (wakeLock) { wakeLock.release().catch(() => {}); wakeLock = null; }
+
+  const pvtMedian = Math.round(computeMedian(pvtRTs));
+  const pvtSpeed = pvtRTs.length
+    ? Number((pvtRTs.reduce((acc, r) => acc + (1000 / r), 0) / pvtRTs.length).toFixed(2))
+    : 0;
+
+  const stroopMeanCorrect = stroopRTs.length
+    ? stroopRTs.reduce((a, b) => a + b, 0) / stroopRTs.length
+    : 0;
+  const errorRate = stroopTotal > 0 ? (stroopErrors / stroopTotal) : 0;
+  const safeErrorRate = Math.min(errorRate, 0.75);
+  const stroopIES = stroopRTs.length ? Math.round(stroopMeanCorrect / (1 - safeErrorRate)) : 0;
+  const stroopAcc = stroopTotal > 0 ? Math.round(((stroopTotal - stroopErrors) / stroopTotal) * 100) : 0;
+
+  const history = getHistory();
+  const recent = history.slice(-28);
+
+  let zScore = 0;
+  if (recent.length >= 3) {
+    const speeds = recent.map(h => h.pvtSpeed);
+    const iesList = recent.map(h => h.stroopIES);
+
+    const meanSpeed = speeds.reduce((a, b) => a + b, 0) / speeds.length;
+    const sdSpeed = Math.sqrt(speeds.reduce((a, b) => a + Math.pow(b - meanSpeed, 2), 0) / speeds.length) || 0.15;
+
+    const meanIES = iesList.reduce((a, b) => a + b, 0) / iesList.length;
+    const sdIES = Math.sqrt(iesList.reduce((a, b) => a + Math.pow(b - meanIES, 2), 0) / iesList.length) || 35;
+
+    const zPvt = (pvtSpeed - meanSpeed) / sdSpeed;
+    const zStroop = (meanIES - stroopIES) / sdIES;
+    zScore = Number(((0.6 * zPvt) + (0.4 * zStroop)).toFixed(2));
+  }
+
+  const todayISO = new Date().toLocaleDateString('sv-SE');
+  lastSessionMetrics = {
+    date: todayISO,
+    timestamp: new Date().toISOString(),
+    hz: detectedHz,
+    pvtMedian,
+    pvtSpeed,
+    pvtLapses,
+    pvtFalseStarts,
+    stroopIES,
+    stroopAcc,
+    zScore
+  };
+
+  saveToHistory(lastSessionMetrics);
+
+  const sncFlag = zScore < -1.2 ? 'RED' : (zScore < -0.5 ? 'AMBER' : 'GREEN');
+  import('../../../shared/ecosystemLedger.js')
+    .then((m) => m.updateReadinessFlags({ snc: sncFlag }, { source: 'direct' }))
+    .catch(() => {});
+
+  document.getElementById('res-zscore').textContent = (zScore >= 0 ? '+' : '') + zScore;
+  document.getElementById('res-zscore').style.color = zScore < -1.2 ? '#ff1744' : (zScore < -0.5 ? '#ffb300' : '#00e676');
+  document.getElementById('res-pvt-med').textContent = `${pvtMedian} ms`;
+  document.getElementById('res-pvt-speed').textContent = `${pvtSpeed} s⁻¹`;
+  document.getElementById('res-lapses').textContent = `${pvtLapses} / ${pvtFalseStarts}`;
+  document.getElementById('res-stroop-ies').textContent = `${stroopIES} ms`;
+  document.getElementById('res-stroop-acc').textContent = `${stroopAcc} %`;
+
+  toggleScreen('screen-results');
+  refreshHomeBaselines();
+
+  pushToIntervals().finally(() => {
+    restoreEcoModeIfNeeded();
+  });
+}
+
+async function pushToIntervals() {
+  const logEl = document.getElementById('sync-log');
+  const cfg = getSettings();
+
+  if (!cfg.athlete || !cfg.apikey) {
+    logEl.textContent = "⚠️ API Intervals.icu non configurée. Données sauvegardées en local.";
+    return;
+  }
+  if (!lastSessionMetrics) return;
+
+  logEl.textContent = `⏳ Envoi PUT vers Intervals.icu (${lastSessionMetrics.date})...`;
+
+  const fieldNames = (cfg.fields || 'PvtMedian,PvtLapses,StroopIES,CognitiveZ').split(',').map(s => s.trim());
+  const payload = {};
+
+  if (fieldNames[0]) payload[fieldNames[0]] = lastSessionMetrics.pvtMedian;
+  if (fieldNames[1]) payload[fieldNames[1]] = lastSessionMetrics.pvtLapses;
+  if (fieldNames[2]) payload[fieldNames[2]] = lastSessionMetrics.stroopIES;
+  if (fieldNames[3]) payload[fieldNames[3]] = lastSessionMetrics.zScore;
+
+  if ((cfg.comment || '').toLowerCase() === 'oui') {
+    payload.comments = `[Neuro ${lastSessionMetrics.hz}Hz] PVT: ${lastSessionMetrics.pvtMedian}ms (1/RT: ${lastSessionMetrics.pvtSpeed}, Lapses: ${lastSessionMetrics.pvtLapses}) | Stroop IES: ${lastSessionMetrics.stroopIES}ms (${lastSessionMetrics.stroopAcc}%) | Z: ${lastSessionMetrics.zScore}`;
+  }
+
+  try {
+    const authHeader = 'Basic ' + btoa(`API_KEY:${cfg.apikey}`);
+    const response = await fetch(`https://intervals.icu/api/v1/athlete/${cfg.athlete.trim()}/wellness/${lastSessionMetrics.date}`, {
+      method: 'PUT',
+      headers: {
+        'Authorization': authHeader,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify(payload)
+    });
+
+    if (response.ok) {
+      logEl.style.color = '#00e676';
+      logEl.textContent = `✅ Synchronisé avec Intervals.icu (${lastSessionMetrics.date}) !`;
+    } else {
+      const errText = await response.text();
+      logEl.style.color = '#ff1744';
+      logEl.textContent = `❌ Erreur Intervals.icu (${response.status}) : ${errText}`;
+    }
+  } catch (err) {
+    logEl.style.color = '#ff1744';
+    logEl.textContent = `❌ Erreur réseau : ${err.message}`;
+  }
+}
+
+function readGlobalVaultIntervalsFallback() {
+  let vault = {};
+  try {
+    const raw = localStorage.getItem('GLOBAL_ATHLETE_VAULT_V1');
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        vault = parsed;
+      }
+    }
+  } catch (e) {}
+  const cleanId = (v) => {
+    const s = typeof v === 'string' ? v.trim() : '';
+    return s && s !== '0' ? s : '';
+  };
+  const cleanKey = (v) => (typeof v === 'string' ? v.trim() : '');
+  return {
+    athleteId:
+      cleanId(vault.INTERVALS_ATHLETE_ID) ||
+      cleanId(localStorage.getItem('INTERVALS_ATHLETE_ID')),
+    apiKey:
+      cleanKey(vault.INTERVALS_API_KEY) ||
+      cleanKey(localStorage.getItem('INTERVALS_API_KEY')),
+  };
+}
+
+function getSettings() {
+  let cfg = {};
+  try { cfg = JSON.parse(localStorage.getItem('neuro_cfg') || '{}'); } catch (e) { cfg = {}; }
+  const fb = readGlobalVaultIntervalsFallback();
+  const localAthlete = typeof cfg.athlete === 'string' ? cfg.athlete.trim() : '';
+  const localApikey = typeof cfg.apikey === 'string' ? cfg.apikey.trim() : '';
+  if (!localAthlete || localAthlete === '0') {
+    if (fb.athleteId) cfg.athlete = fb.athleteId;
+  }
+  if (!localApikey) {
+    if (fb.apiKey) cfg.apikey = fb.apiKey;
+  }
+  return cfg;
+}
+
+function saveSettings() {
+  const cfg = {
+    athlete: document.getElementById('cfg-athlete').value.trim(),
+    apikey: document.getElementById('cfg-apikey').value.trim(),
+    fields: document.getElementById('cfg-fields').value.trim(),
+    comment: document.getElementById('cfg-comment').value.trim(),
+    macroOn: document.getElementById('cfg-macro-on').value.trim(),
+    macroOff: document.getElementById('cfg-macro-off').value.trim(),
+    durations: document.getElementById('cfg-durations').value.trim()
+  };
+  localStorage.setItem('neuro_cfg', JSON.stringify(cfg));
+  toggleScreen('screen-home');
+}
+
+function loadSettingsIntoForm() {
+  const cfg = getSettings();
+  if (cfg.athlete) document.getElementById('cfg-athlete').value = cfg.athlete;
+  if (cfg.apikey) document.getElementById('cfg-apikey').value = cfg.apikey;
+  if (cfg.fields) document.getElementById('cfg-fields').value = cfg.fields;
+  if (cfg.comment) document.getElementById('cfg-comment').value = cfg.comment;
+  if (cfg.macroOn) document.getElementById('cfg-macro-on').value = cfg.macroOn;
+  if (cfg.macroOff) document.getElementById('cfg-macro-off').value = cfg.macroOff;
+  if (cfg.durations) document.getElementById('cfg-durations').value = cfg.durations;
+}
+
+function getHistory() {
+  try { return JSON.parse(localStorage.getItem('neuro_history') || '[]'); } catch (e) { return []; }
+}
+
+function saveToHistory(entry) {
+  const hist = getHistory().filter(h => h.date !== entry.date);
+  hist.push(entry);
+  localStorage.setItem('neuro_history', JSON.stringify(hist));
+}
+
+function refreshHomeBaselines() {
+  const recent = getHistory().slice(-28);
+  if (!recent.length) return;
+  const avgPvt = Math.round(recent.reduce((a, b) => a + b.pvtMedian, 0) / recent.length);
+  const avgIes = Math.round(recent.reduce((a, b) => a + b.stroopIES, 0) / recent.length);
+  document.getElementById('home-base-pvt').textContent = `${avgPvt} ms`;
+  document.getElementById('home-base-ies').textContent = `${avgIes} ms`;
+}
+
+function exportHistoryCSV() {
+  const hist = getHistory();
+  if (!hist.length) return;
+  const headers = ['date','hz','pvtMedian','pvtSpeed','pvtLapses','pvtFalseStarts','stroopIES','stroopAcc','zScore'];
+  const rows = hist.map(h => headers.map(k => h[k]).join(','));
+  const csv = [headers.join(','), ...rows].join('\n');
+  const blob = new Blob([csv], { type: 'text/csv' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `neuro_readiness_${new Date().toLocaleDateString('sv-SE')}.csv`;
+  a.click();
+}
+
+function toggleScreen(id) {
+  const wasTestActive = document.getElementById('screen-test')?.classList.contains('active');
+  document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
+  document.getElementById(id).classList.add('active');
+  const isTestActive = id === 'screen-test';
+  const showHelpAndGemini = !isTestActive;
+  document.body.classList.toggle('test-active', isTestActive);
+  if (window.GeminiHelpWidget && typeof window.GeminiHelpWidget.setVisible === 'function') {
+    window.GeminiHelpWidget.setVisible(showHelpAndGemini);
+  }
+  if (wasTestActive && !isTestActive && id !== 'screen-results') {
+    restoreEcoModeIfNeeded();
+  }
+  if (id === 'screen-home') runDisplayHzProbe();
+}
+
+window.addEventListener('DOMContentLoaded', () => {
+  loadSettingsIntoForm();
+  refreshHomeBaselines();
+  triggerMacroDroid('on', { isUserAction: false });
+  runDisplayHzProbe();
+});
+window.addEventListener('pagehide', () => { restoreEcoModeIfNeeded(); });
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') restoreEcoModeIfNeeded();
+});
+</script>
+<script defer src="../../../shared/gemini-help-widget.js"></script>
+<script>
+  (function () {
+    function initHelpWidget() {
+      if (!window.GeminiHelpWidget) return;
+      window.GeminiHelpWidget.init({
+        appName: "NeuroReadiness 90s",
+        appSubtitle: "NASA PVT-B (60s) & Stroop Dynamique (30s)",
+        mode: "client",
+        manual: {
+          summary: "PWA de métrologie neuro-cognitive matinale Combo 90s avec sonde de fréquence d'affichage (90/120 Hz), calcul du Readiness Z-Score sur 28 jours et push Intervals.icu.",
+          sections: [
+            {
+              icon: "⚡",
+              title: "Verrouillage Hz & Posture",
+              items: [
+                "Sonde requestAnimationFrame : vise ≥ 75 Hz (badge vert 90/120 Hz VERROUILLÉ).",
+                "Si bridé à 60 Hz (économiseur d'énergie), utiliser ⚡ Forcer 90/120Hz via MacroDroid ou Ignorer (60Hz).",
+                "Exécuter le matin après HRV & Handgrip, pouce à 5 mm de l'écran."
+              ]
+            },
+            {
+              icon: "🧠",
+              title: "Protocole Combo 90s",
+              items: [
+                "Phase 1 (60 s) : NASA PVT-B (ISI aléatoire 1,5–3,5 s, seuil Lapse > 355 ms, détection faux départs).",
+                "Phase 2 (30 s) : Stroop Dynamique Incongruent avec 4 boutons mélangés à chaque essai.",
+                "Bilan : Readiness Z-Score (0.6×Z_PVT + 0.4×Z_Stroop vs baseline 28j), 1/RT, Lapses et Stroop IES."
+              ]
+            },
+            {
+              icon: "⚙️",
+              title: "API Intervals.icu, MacroDroid & CSV",
+              items: [
+                "⚙️ API & Macro : Athlete ID, Clé API, Custom Fields (PvtMedian,PvtLapses,StroopIES,CognitiveZ) et résumé Comments.",
+                "Webhooks MacroDroid perf_on / perf_off et durées personnalisables (défaut 60,30).",
+                "Bouton 📥 Exporter Historique Local (CSV) depuis l'écran résultats (clé neuro_history)."
+              ]
+            }
+          ],
+          quickQuestions: [
+            "Comment interpréter le Readiness Z-Score et le Stroop IES ?",
+            "Pourquoi l'écran doit-il être à 90/120 Hz ?",
+            "Comment configurer les champs Wellness et MacroDroid ?"
+          ]
+        },
+        quickActions: [
+          "Analyse mon dernier bilan cortical et mon Z-Score",
+          "Compare PVT-B Médian et Stroop IES sur les derniers jours",
+          "Mon écran est bridé à 60 Hz, que faire ?"
+        ],
+        systemPrompt: "Tu es l'assistant neuro-métrologique de NeuroReadiness 90s. Aide l'utilisateur à calibrer l'affichage 90/120 Hz, exécuter le protocole NASA PVT-B + Stroop Dynamique, configurer Intervals.icu/MacroDroid et interpréter Readiness Z-Score, 1/RT, Lapses (>355 ms) et Stroop IES.",
+        getContext: function () {
+          var getText = function (id) {
+            var el = document.getElementById(id);
+            return el ? el.textContent.trim() : "--";
+          };
+          var lines = [
+            "Affichage: " + getText("hz-badge") + " (" + getText("frame-time") + ")",
+            "Baseline 28j -> PVT: " + getText("home-base-pvt") + " | Stroop IES: " + getText("home-base-ies"),
+            "Dernier résultat affiché -> Z-Score: " + getText("res-zscore") +
+              " | PVT Médian: " + getText("res-pvt-med") +
+              " | 1/RT: " + getText("res-pvt-speed") +
+              " | Lapses/Faux: " + getText("res-lapses") +
+              " | Stroop IES: " + getText("res-stroop-ies") +
+              " | Précision: " + getText("res-stroop-acc")
+          ];
+          try {
+            var hist = JSON.parse(localStorage.getItem("neuro_history") || "[]");
+            if (Array.isArray(hist) && hist.length) {
+              var recent = hist.slice(-5).map(function (h) {
+                return h.date + ": Z=" + h.zScore + ", PVT=" + h.pvtMedian + "ms, Lapses=" + h.pvtLapses + ", IES=" + h.stroopIES + "ms";
+              });
+              lines.push("Historique récent:\n" + recent.join("\n"));
+            }
+          } catch (_e) {}
+          return lines.join("\n");
+        }
+      });
+    }
+    if (document.readyState === "loading") {
+      document.addEventListener("DOMContentLoaded", initHelpWidget, { once: true });
+    } else if (window.GeminiHelpWidget) {
+      initHelpWidget();
+    } else {
+      window.addEventListener("load", initHelpWidget, { once: true });
+    }
+  })();
+</script>
+</body>
+</html>

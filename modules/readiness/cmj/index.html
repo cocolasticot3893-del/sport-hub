@@ -1,0 +1,1300 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="theme-color" content="#070b12" />
+  <link rel="icon" href="./icon.svg" type="image/svg+xml" />
+  <title>CMJ Telemetry Lab</title>
+  <style>
+    :root {
+      --bg:#070b12; --surface:#0d1422; --panel:#111b2e; --panel2:#090f1a;
+      --border:#1f2e47; --border-hi:#2c4266;
+      --txt:#eef4fb; --mut:#8fa3bf; --dim:#5f7494;
+      --cyan:#06b6d4; --cyan-l:#22d3ee; --emerald:#10b981;
+      --violet:#6366f1; --amber:#f59e0b; --laser:#f43f5e;
+    }
+    * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+    html, body { margin:0; padding:0; background:var(--bg); color:var(--txt); font-family:Inter,system-ui,-apple-system,Segoe UI,Roboto,sans-serif; }
+    body { padding-bottom:78px; background-image:radial-gradient(circle at 50% -10%, rgba(6,182,212,0.12), transparent 45%); }
+
+    /* Top bar */
+    header {
+      position:sticky; top:0; z-index:30;
+      background:rgba(7,11,18,0.88); backdrop-filter:blur(12px);
+      border-bottom:1px solid var(--border);
+    }
+    .hdr-inner {
+      max-width:760px; margin:0 auto; padding:10px 14px;
+      display:flex; align-items:center; justify-content:space-between; gap:10px;
+    }
+    .brand { display:flex; align-items:center; gap:10px; }
+    .brand-logo {
+      width:38px; height:38px; border-radius:11px; flex:0 0 38px;
+      background:linear-gradient(145deg,#102338,#070c16);
+      border:1px solid rgba(34,211,238,0.35);
+      display:flex; align-items:center; justify-content:center;
+      box-shadow:0 0 18px rgba(6,182,212,0.16);
+    }
+    .brand-title { font-size:0.98rem; font-weight:800; letter-spacing:0.01em; line-height:1.1; }
+    .brand-sub { font-size:0.72rem; color:var(--mut); margin-top:2px; font-family:ui-monospace,Consolas,monospace; }
+    .status-pill {
+      display:inline-flex; align-items:center; gap:6px;
+      padding:5px 11px; border-radius:999px; font-size:0.74rem; font-weight:700;
+      background:var(--panel); border:1px solid var(--border); color:var(--mut);
+    }
+    .status-dot { width:7px; height:7px; border-radius:50%; background:var(--mut); }
+    .status-pill.live { color:#6ee7b7; border-color:rgba(16,185,129,0.45); background:rgba(16,185,129,0.12); }
+    .status-pill.live .status-dot { background:var(--emerald); box-shadow:0 0 8px var(--emerald); }
+    .status-pill.warn { color:#fcd34d; border-color:rgba(245,158,11,0.45); background:rgba(245,158,11,0.12); }
+    .status-pill.warn .status-dot { background:var(--amber); }
+
+    /* Container & Cards */
+    main { max-width:760px; margin:0 auto; padding:14px; display:grid; gap:14px; }
+    .card {
+      background:linear-gradient(180deg, rgba(17,27,46,0.92), rgba(11,18,32,0.96));
+      border:1px solid var(--border); border-radius:16px; padding:14px;
+      box-shadow:0 10px 28px rgba(0,0,0,0.35);
+    }
+    .card-hdr { display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:12px; }
+    .sec-title { font-size:0.78rem; font-weight:800; letter-spacing:0.08em; text-transform:uppercase; color:var(--mut); }
+    .pill {
+      padding:3px 9px; border-radius:999px; font-size:0.7rem; font-weight:700;
+      border:1px solid rgba(99,102,241,0.45); background:rgba(99,102,241,0.14); color:#a5b4fc;
+    }
+
+    /* Buttons & Inputs */
+    button, .btn, input, select { font:inherit; }
+    button, .btn {
+      display:inline-flex; align-items:center; justify-content:center; gap:7px;
+      padding:10px 13px; border-radius:11px; border:1px solid var(--border-hi);
+      background:#152238; color:var(--txt); font-size:0.86rem; font-weight:600;
+      cursor:pointer; user-select:none; transition:all .15s ease;
+    }
+    button:hover, .btn:hover { border-color:var(--cyan-l); background:#192a45; }
+    button:active, .btn:active { transform:scale(0.98); }
+    .btn-cyan {
+      background:linear-gradient(135deg,#06b6d4,#0891b2); border-color:#22d3ee; color:#04131c; font-weight:800;
+      box-shadow:0 4px 16px rgba(6,182,212,0.28);
+    }
+    .btn-cyan:hover { background:linear-gradient(135deg,#22d3ee,#06b6d4); }
+    .btn-violet {
+      background:rgba(99,102,241,0.16); border-color:rgba(129,140,248,0.55); color:#c7d2fe; font-weight:700;
+    }
+    .btn-violet:hover { background:rgba(99,102,241,0.28); border-color:#818cf8; }
+    .btn-emerald {
+      background:linear-gradient(135deg,#10b981,#059669); border-color:#34d399; color:#031b12; font-weight:800;
+    }
+    .btn-amber {
+      background:rgba(245,158,11,0.14); border-color:rgba(245,158,11,0.5); color:#fcd34d;
+    }
+    .btn-toggle.on {
+      background:rgba(6,182,212,0.18); border-color:var(--cyan-l); color:#67e8f9;
+      box-shadow:inset 0 0 0 1px rgba(34,211,238,0.25);
+    }
+    .btn-sm { padding:6px 10px; font-size:0.76rem; border-radius:8px; }
+    .row { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
+    .grid2 { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+    .grid3 { display:grid; grid-template-columns:repeat(3, 1fr); gap:8px; }
+    @media (max-width:480px) { .grid2-stack { grid-template-columns:1fr; } }
+
+    select, input[type="text"], input[type="password"], input[type="date"] {
+      width:100%; background:#080e19; color:var(--txt);
+      border:1px solid var(--border); border-radius:10px; padding:10px 12px; font-size:0.86rem;
+    }
+    input[type="range"] { width:100%; accent-color:var(--cyan-l); cursor:pointer; }
+    .cal-meta { font-size:0.75rem; color:var(--cyan-l); font-family:ui-monospace,Consolas,monospace; margin-top:8px; line-height:1.4; }
+    .field-label { display:block; font-size:0.7rem; font-weight:700; letter-spacing:0.06em; text-transform:uppercase; color:var(--mut); margin:10px 0 6px; }
+
+    /* Speed pills */
+    .speed-group { display:inline-flex; background:#080e19; border:1px solid var(--border); border-radius:9px; padding:2px; gap:2px; }
+    .speed-btn { border:none; background:transparent; color:var(--mut); padding:4px 9px; font-size:0.72rem; border-radius:7px; }
+    .speed-btn.active { background:rgba(6,182,212,0.22); color:var(--cyan-l); }
+
+    /* Stage */
+    .stage {
+      position:relative; width:100%; aspect-ratio:16/10; min-height:260px; max-height:420px;
+      background:#060a12; border:1px solid var(--border-hi); border-radius:14px;
+      overflow:hidden; touch-action:none; cursor:ns-resize;
+      display:flex; align-items:center; justify-content:center;
+    }
+    video#vid, canvas#simCanvas { width:100%; height:100%; object-fit:contain; display:block; pointer-events:none; }
+    .hud-tl {
+      position:absolute; top:10px; left:10px; z-index:6; pointer-events:none;
+      background:rgba(5,9,17,0.82); border:1px solid rgba(34,211,238,0.25);
+      border-radius:8px; padding:5px 9px; font-size:0.7rem; font-family:ui-monospace,Consolas,monospace; color:var(--mut);
+    }
+    .hud-tl b { color:var(--cyan-l); }
+    .hud-br {
+      position:absolute; bottom:10px; right:10px; z-index:6; pointer-events:none;
+      background:rgba(5,9,17,0.84); border:1px solid var(--border);
+      border-radius:7px; padding:4px 9px; font-size:0.7rem; color:#cbd5e1;
+    }
+    .hud-bl {
+      position:absolute; bottom:10px; left:10px; z-index:6; pointer-events:none;
+      background:rgba(244,63,94,0.12); border:1px solid rgba(244,63,94,0.45);
+      border-radius:7px; padding:4px 9px; font-size:0.69rem; color:#fda4af;
+    }
+    .laser-wrap {
+      position:absolute; left:0; right:0; top:82%; z-index:5; pointer-events:none;
+    }
+    .laser-line {
+      height:2px; background:var(--laser);
+      box-shadow:0 0 10px var(--laser), 0 0 20px rgba(244,63,94,0.65);
+    }
+    .laser-tag {
+      position:absolute; right:8px; top:-11px;
+      background:var(--laser); color:#fff; font-size:0.66rem; font-weight:800;
+      padding:2px 7px; border-radius:5px; font-family:ui-monospace,Consolas,monospace;
+    }
+    .laser-sub {
+      position:absolute; left:10px; top:4px;
+      font-size:0.64rem; color:rgba(244,63,94,0.72); font-family:ui-monospace,Consolas,monospace;
+    }
+
+    /* Demo jump strip */
+    .demo-bar {
+      display:flex; align-items:center; justify-content:space-between; gap:8px;
+      margin-top:10px; padding:8px 10px; border-radius:10px;
+      background:var(--panel2); border:1px solid var(--border);
+    }
+    .demo-bar span { font-size:0.7rem; font-weight:700; color:var(--cyan-l); letter-spacing:0.06em; }
+
+    /* KPIs & Tables */
+    .kpis { display:grid; grid-template-columns:repeat(3, 1fr); gap:8px; }
+    @media (max-width:460px) { .kpis { grid-template-columns:repeat(2, 1fr); } }
+    .kpi {
+      background:var(--panel2); border:1px solid var(--border); border-radius:12px; padding:10px 11px;
+    }
+    .kpi .l { font-size:0.69rem; color:var(--mut); text-transform:uppercase; letter-spacing:0.05em; }
+    .kpi .v { font-size:1.22rem; font-weight:800; margin-top:3px; font-family:ui-monospace,Consolas,monospace; }
+    table { width:100%; border-collapse:collapse; font-size:0.8rem; }
+    th { font-size:0.68rem; text-transform:uppercase; letter-spacing:0.05em; color:var(--mut); border-bottom:1px solid var(--border); padding:7px 4px; text-align:left; }
+    td { border-bottom:1px solid rgba(31,46,71,0.55); padding:8px 4px; font-family:ui-monospace,Consolas,monospace; }
+    .badge { display:inline-block; padding:3px 8px; border-radius:999px; font-size:0.71rem; font-weight:700; }
+    .b-ok { background:rgba(16,185,129,0.16); color:#6ee7b7; border:1px solid rgba(16,185,129,0.35); }
+    .b-warn { background:rgba(245,158,11,0.16); color:#fcd34d; border:1px solid rgba(245,158,11,0.35); }
+    .b-bad { background:rgba(244,63,94,0.16); color:#fda4af; border:1px solid rgba(244,63,94,0.35); }
+
+    /* Protocol Checklist & Timer */
+    .check-item {
+      display:flex; align-items:center; gap:10px; padding:10px 12px;
+      background:var(--panel2); border:1px solid var(--border); border-radius:11px; margin-bottom:8px; cursor:pointer;
+    }
+    .check-item input { width:18px; height:18px; accent-color:var(--emerald); }
+    .timer-box { display:flex; align-items:center; justify-content:space-between; gap:14px; background:var(--panel2); border:1px solid var(--border); border-radius:14px; padding:14px; }
+    .ring-wrap { position:relative; width:84px; height:84px; flex:0 0 84px; }
+    .ring-txt { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; font-weight:800; font-size:1.15rem; font-family:ui-monospace,Consolas,monospace; }
+
+    /* Bottom Navigation */
+    nav.bottom-nav {
+      position:fixed; left:0; right:0; bottom:0; z-index:40;
+      background:rgba(7,11,18,0.94); backdrop-filter:blur(12px);
+      border-top:1px solid var(--border);
+    }
+    .bnav-inner {
+      max-width:760px; margin:0 auto; display:grid; grid-template-columns:repeat(4,1fr); padding:6px 8px 8px;
+    }
+    .bnav-btn {
+      background:transparent; border:none; border-radius:10px; padding:6px 4px;
+      display:flex; flex-direction:column; align-items:center; gap:4px;
+      color:var(--dim); font-size:0.7rem; font-weight:700;
+    }
+    .bnav-btn:hover { background:rgba(255,255,255,0.03); border:none; color:var(--mut); }
+    .bnav-btn.active { color:var(--cyan-l); }
+    .bnav-btn.active svg { filter:drop-shadow(0 0 6px rgba(34,211,238,0.65)); }
+
+    .hidden { display:none !important; }
+    .mono { font-family:ui-monospace,Consolas,monospace; }
+    .msg-bar { font-size:0.78rem; color:var(--mut); margin-top:8px; min-height:18px; }
+  </style>
+</head>
+<body>
+
+<header>
+  <div class="hdr-inner">
+    <div class="brand">
+      <div class="brand-logo" aria-hidden="true">
+        <svg width="26" height="26" viewBox="0 0 512 512">
+          <path d="M84 388 Q256 125 428 388" fill="none" stroke="#22d3ee" stroke-opacity="0.4" stroke-width="24" stroke-dasharray="18 16" stroke-linecap="round"/>
+          <line x1="70" y1="406" x2="442" y2="406" stroke="#f43f5e" stroke-width="26" stroke-linecap="round"/>
+          <path d="M256 354 L256 116 M256 116 L168 204 M256 116 L344 204" fill="none" stroke="#10b981" stroke-width="44" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+      </div>
+      <div>
+        <div class="brand-title">CMJ Telemetry Lab</div>
+        <div class="brand-sub">240Hz • Pixel 7 &amp; Intervals.icu</div>
+      </div>
+    </div>
+    <div id="topStatus" class="status-pill"><span class="status-dot"></span><span id="topStatusTxt">En attente</span></div>
+  </div>
+</header>
+
+<main>
+  <!-- ONGLET 1 : ANALYSE -->
+  <div id="tab-analyse">
+    <section class="card">
+      <div class="card-hdr">
+        <span class="sec-title">1. Source Vidéo &amp; Calibration</span>
+        <span id="sourcePill" class="pill">Démo 240fps (1/8x)</span>
+      </div>
+      <div class="grid2">
+        <label class="btn btn-cyan">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+          Vidéo 240fps
+          <input id="vidInput" type="file" accept="video/*" class="hidden" />
+        </label>
+        <button id="btnDemo" class="btn-violet">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polygon points="5 3 19 12 5 21 5 3"/></svg>
+          Charger Démo 240fps
+        </button>
+      </div>
+
+      <label class="field-label" for="camProfile">Profil ralenti / cadence d'image</label>
+      <select id="camProfile">
+        <option value="30|8" selected>Pixel 7 Ralenti 1/8x (240fps → 30fps, facteur 8x)</option>
+        <option value="30|4">Ralenti 1/4x (120fps → 30fps, facteur 4x)</option>
+        <option value="240|1">Capture native 240fps (facteur 1x)</option>
+        <option value="60|1">Capture standard 60fps (facteur 1x)</option>
+      </select>
+      <div id="calMeta" class="cal-meta">1 frame = 33.33 ms vidéo = 4.17 ms réel (240 Hz, 8.0x) • Erreur quantif. ±0.56 cm</div>
+    </section>
+
+    <section class="card" style="margin-top:14px;">
+      <div class="card-hdr">
+        <span class="sec-title">2. Métrologie Image par Image</span>
+        <div class="speed-group">
+          <button class="speed-btn" data-speed="0.25">0.25x</button>
+          <button class="speed-btn active" data-speed="0.5">0.5x</button>
+          <button class="speed-btn" data-speed="1">1x</button>
+        </div>
+      </div>
+
+      <div id="stage" class="stage">
+        <video id="vid" class="hidden" playsinline muted preload="auto"></video>
+        <canvas id="simCanvas" width="680" height="425"></canvas>
+        <div id="hudTl" class="hud-tl">VID <b>0.000s</b> RÉEL <b>0.0ms</b> F#<b>0</b></div>
+        <div id="laserWrap" class="laser-wrap" style="top:82%;">
+          <div class="laser-line"></div>
+          <div id="laserTag" class="laser-tag">SOL 82.0%</div>
+          <div class="laser-sub">SOL RÉFÉRENCE (0.0 cm)</div>
+        </div>
+        <div class="hud-bl">Glisse verticalement pour aligner le sol</div>
+        <div id="hudPhase" class="hud-br">Repos debout (mains hanches)</div>
+      </div>
+
+      <div id="demoBar" class="demo-bar">
+        <span>DÉMO 3 SAUTS :</span>
+        <div class="row" style="gap:6px;">
+          <button class="btn-sm demo-jump-btn" data-jump="0">Saut 1</button>
+          <button class="btn-sm demo-jump-btn" data-jump="1">Saut 2</button>
+          <button class="btn-sm demo-jump-btn" data-jump="2">Saut 3</button>
+        </div>
+      </div>
+
+      <div class="grid3" style="margin-top:10px;">
+        <button id="btnToggleLaser" class="btn-sm btn-toggle on">Ligne Sol Laser</button>
+        <button id="btnToggleZoom" class="btn-sm btn-toggle">Zoom Pieds 2.5x</button>
+        <button id="btnAutoDetect" class="btn-sm btn-violet">Auto-Détection</button>
+      </div>
+
+      <div class="row" style="justify-content:space-between; margin-top:10px;">
+        <span class="mono" style="font-size:0.74rem; color:var(--mut);">Position Ligne Sol : <b id="laserPctTxt" style="color:var(--txt);">82.0%</b></span>
+        <div class="row" style="gap:6px;">
+          <button id="btnLaserUp" class="btn-sm">▲ -1px</button>
+          <button id="btnLaserDown" class="btn-sm">▼ +1px</button>
+        </div>
+      </div>
+
+      <div style="margin-top:10px;">
+        <input id="frameSlider" type="range" min="0" max="960" value="0" />
+      </div>
+
+      <div class="row" style="justify-content:center; margin-top:8px;">
+        <button id="btnPrev10" class="btn-sm">-10f</button>
+        <button id="btnPrev" class="btn-sm">-1f</button>
+        <button id="btnPlay" class="btn-cyan" style="min-width:116px;">▶ Lecture</button>
+        <button id="btnNext" class="btn-sm">+1f</button>
+        <button id="btnNext10" class="btn-sm">+10f</button>
+      </div>
+
+      <div class="grid3" style="margin-top:12px;">
+        <button id="btnOnset" class="btn-amber">1. Début CT</button>
+        <button id="btnTakeoff" class="btn-cyan">2. Décollage</button>
+        <button id="btnLand" class="btn-emerald">3. Réception</button>
+      </div>
+      <div class="row" style="justify-content:space-between; margin-top:8px;">
+        <span id="marksInfo" class="mono" style="font-size:0.73rem; color:var(--mut);">Repères : Début CT=— | Décollage=—</span>
+        <button id="btnResetMarks" class="btn-sm">Reset repères</button>
+      </div>
+    </section>
+
+    <section class="card" style="margin-top:14px;">
+      <div class="card-hdr">
+        <span class="sec-title">3. Séance Matinale (3 essais)</span>
+        <div id="qcAlert"></div>
+      </div>
+
+      <div class="kpis">
+        <div class="kpi"><div class="l">JH Moyenne</div><div class="v" id="kpiJh" style="color:var(--cyan-l);">— cm</div></div>
+        <div class="kpi"><div class="l">CV Intra-séance</div><div class="v" id="kpiCv">— %</div></div>
+        <div class="kpi"><div class="l">FT Moyen</div><div class="v" id="kpiFt">— ms</div></div>
+        <div class="kpi"><div class="l">Ratio FT:CT</div><div class="v" id="kpiFtCt">—</div></div>
+        <div class="kpi"><div class="l">RSImod (m/s)</div><div class="v" id="kpiRsiMod">—</div></div>
+        <div class="kpi"><div class="l">Z-score (28j)</div><div class="v" id="kpiZ">—</div></div>
+      </div>
+
+      <table style="margin-top:12px;">
+        <thead><tr><th>#</th><th>FT ms</th><th>JH cm</th><th>CT ms</th><th>FT:CT</th><th>RSImod</th><th></th></tr></thead>
+        <tbody id="jumpsBody"></tbody>
+      </table>
+
+      <div class="row" style="margin-top:12px;">
+        <input id="sessionDate" type="date" style="flex:1; min-width:135px;" />
+        <button id="btnSaveSession" class="btn-emerald">Enregistrer</button>
+        <button id="btnPushIntervals" class="btn-cyan">Push Intervals.icu</button>
+      </div>
+      <div id="statusMsg" class="msg-bar"></div>
+    </section>
+  </div>
+
+  <!-- ONGLET 2 : PROTOCOLE -->
+  <div id="tab-protocole" class="hidden">
+    <section class="card">
+      <div class="card-hdr">
+        <span class="sec-title">Timer Repos Inter-Sauts (PCr)</span>
+        <span class="pill">35 secondes</span>
+      </div>
+      <div class="timer-box">
+        <div class="ring-wrap">
+          <svg width="84" height="84" viewBox="0 0 84 84">
+            <circle cx="42" cy="42" r="36" fill="none" stroke="#1f2e47" stroke-width="7"/>
+            <circle id="ringArc" cx="42" cy="42" r="36" fill="none" stroke="#10b981" stroke-width="7" stroke-linecap="round"
+              stroke-dasharray="226.2" stroke-dashoffset="0" transform="rotate(-90 42 42)"/>
+          </svg>
+          <div id="ringTxt" class="ring-txt">35s</div>
+        </div>
+        <div style="flex:1;">
+          <div style="font-weight:700; font-size:0.92rem;">Resynthèse Phosphocréatine</div>
+          <div style="font-size:0.78rem; color:var(--mut); margin:4px 0 10px;">Respecter 35 s entre chacun des 3 essais pour maintenir le CV &lt; 3 %.</div>
+          <div class="row">
+            <button id="btnRestStart" class="btn-emerald btn-sm">Démarrer 35s</button>
+            <button id="btnRestReset" class="btn-sm">Reset</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="card" style="margin-top:14px;">
+      <div class="card-hdr">
+        <span class="sec-title">Standardisation Pré-Test (10h00–10h30)</span>
+        <span class="badge b-ok">2 min</span>
+      </div>
+      <label class="check-item"><input type="checkbox" /> <span><b>1.</b> 10 squats lents au poids du corps (amplitude confortable)</span></label>
+      <label class="check-item"><input type="checkbox" /> <span><b>2.</b> 10 montées sur pointes dynamiques (raideur tendon d'Achille)</span></label>
+      <label class="check-item"><input type="checkbox" /> <span><b>3.</b> 3 CMJ progressifs (60 % → 75 % → 90 %)</span></label>
+      <label class="check-item"><input type="checkbox" /> <span><b>4.</b> Pixel 7 posé au sol à 1,5 m de profil strict (mode Ralenti 1/8x)</span></label>
+      <label class="check-item"><input type="checkbox" /> <span><b>5.</b> Pieds nus sur sol dur, mains sur hanches, <b>extension complète chevilles/genoux</b> au décollage et à la réception</span></label>
+    </section>
+  </div>
+
+  <!-- ONGLET 3 : TENDANCES -->
+  <div id="tab-tendances" class="hidden">
+    <section class="card">
+      <div class="card-hdr">
+        <span class="sec-title">Baseline Glissante 28j &amp; Corridor SWC</span>
+        <div class="row" style="gap:6px;">
+          <button id="btnSeed21" class="btn-sm btn-violet">Charger 21j démo</button>
+          <button id="btnClearData" class="btn-sm">Vider</button>
+        </div>
+      </div>
+      <canvas id="trendCanvas" width="720" height="260" style="width:100%; background:#060a12; border:1px solid var(--border); border-radius:12px;"></canvas>
+      <div class="row" style="justify-content:space-between; margin-top:8px; font-size:0.72rem; color:var(--mut);">
+        <span><b style="color:#22d3ee;">■</b> Corridor SWC (±0.5 SD)</span>
+        <span><b style="color:#f43f5e;">---</b> Seuil Fatigue NM (-1.5 SD)</span>
+      </div>
+      <table style="margin-top:12px;">
+        <thead><tr><th>Date</th><th>JH</th><th>CV</th><th>FT</th><th>CT</th><th>RSImod</th><th>Z</th><th>État</th></tr></thead>
+        <tbody id="historyBody"></tbody>
+      </table>
+    </section>
+  </div>
+
+  <!-- ONGLET 4 : SYNC & PWA -->
+  <div id="tab-sync" class="hidden">
+    <section class="card">
+      <div class="card-hdr">
+        <span class="sec-title">Synchronisation Intervals.icu</span>
+        <span id="swBadge" class="badge b-ok">SW: Sport Hub</span>
+      </div>
+      <label class="field-label" for="icuAthleteId">Athlete ID</label>
+      <input id="icuAthleteId" type="text" placeholder="i12345" />
+      <label class="field-label" for="icuApiKey">Clé API Intervals.icu (stockée uniquement sur cet appareil)</label>
+      <input id="icuApiKey" type="password" placeholder="API Key" />
+      <div class="row" style="margin-top:12px;">
+        <button id="btnSaveIcu" class="btn-cyan">Sauvegarder config</button>
+      </div>
+      <div class="cal-meta" style="margin-top:10px; color:var(--mut);">
+        Champs Wellness (CamelCase) : <code style="color:var(--cyan-l);">CmjHeightCm</code>, <code style="color:var(--cyan-l);">CmjCvPct</code>, <code style="color:var(--cyan-l);">CmjFtMs</code> (+ <code style="color:var(--emerald);">CmjCtMs</code>, <code style="color:var(--emerald);">CmjFtCt</code>, <code style="color:var(--emerald);">CmjRsiMod</code> si CT mesuré).
+      </div>
+    </section>
+
+    <section class="card" style="margin-top:14px;">
+      <div class="card-hdr">
+        <span class="sec-title">Sauvegarde Locale &amp; Export</span>
+      </div>
+      <div class="row">
+        <button id="btnExportCsv" class="btn-sm">Exporter CSV</button>
+        <button id="btnExportJson" class="btn-sm">Exporter JSON</button>
+        <label class="btn btn-sm">Importer JSON <input id="importJsonInput" type="file" accept="application/json" class="hidden" /></label>
+      </div>
+    </section>
+  </div>
+</main>
+
+<nav class="bottom-nav">
+  <div class="bnav-inner">
+    <button class="bnav-btn active" data-tab="tab-analyse">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><line x1="12" y1="3" x2="12" y2="21"/><line x1="3" y1="12" x2="21" y2="12"/></svg>
+      <span>Analyse</span>
+    </button>
+    <button class="bnav-btn" data-tab="tab-protocole">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="13" r="8"/><polyline points="12 9 12 13 15 15"/><line x1="9" y1="2" x2="15" y2="2"/></svg>
+      <span>Protocole</span>
+    </button>
+    <button class="bnav-btn" data-tab="tab-tendances">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 17 9 11 13 15 21 7"/><polyline points="16 7 21 7 21 12"/></svg>
+      <span>Tendances</span>
+    </button>
+    <button class="bnav-btn" data-tab="tab-sync">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+      <span>Sync &amp; PWA</span>
+    </button>
+  </div>
+</nav>
+
+<script>
+const GRAVITY = 9.80665;
+const STORAGE_KEY = "cmj_telemetry_sessions_v2";
+const LEGACY_KEY = "cmj_telemetry_sessions_v1";
+const ICU_KEY = "cmj_telemetry_icu_v1";
+
+// 3 sauts biomécaniques réalistes à 240 Hz (file 30fps / 8x)
+const DEMO_JUMPS = [
+  { id: 0, on: 42, dip: 112, to: 164, ld: 298, rec: 342 }, // CT=508ms, FT=558.3ms -> 38.2 cm
+  { id: 1, on: 365, dip: 432, to: 484, ld: 616, rec: 658 }, // CT=496ms, FT=550.0ms -> 37.1 cm
+  { id: 2, on: 682, dip: 752, to: 805, ld: 940, rec: 978 }  // CT=513ms, FT=562.5ms -> 38.8 cm
+];
+
+let fileFps = 30;
+let slowMoFactor = 8;
+let playbackRate = 0.5;
+let currentFrame = 0;
+let totalFrames = 980;
+let laserPct = 82.0;
+let laserVisible = true;
+let zoomOn = false;
+let demoMode = true;
+let activeDemoJump = 0;
+let pendingOnsetFrame = null;
+let pendingTakeoffFrame = null;
+let jumps = [];
+let demoRaf = null;
+let lastDemoTs = 0;
+let currentObjectUrl = null;
+let restTimer = null;
+let restSec = 35;
+
+const vid = document.getElementById("vid");
+const simCanvas = document.getElementById("simCanvas");
+const simCtx = simCanvas.getContext("2d");
+const stage = document.getElementById("stage");
+const laserWrap = document.getElementById("laserWrap");
+const laserTag = document.getElementById("laserTag");
+const laserPctTxt = document.getElementById("laserPctTxt");
+const hudTl = document.getElementById("hudTl");
+const hudPhase = document.getElementById("hudPhase");
+const frameSlider = document.getElementById("frameSlider");
+const marksInfo = document.getElementById("marksInfo");
+const statusMsg = document.getElementById("statusMsg");
+const qcAlert = document.getElementById("qcAlert");
+document.getElementById("sessionDate").value = new Date().toISOString().slice(0, 10);
+
+function dtReal() { return 1 / (fileFps * slowMoFactor); }
+function jumpHeightCm(ftSec) { return (0.125 * GRAVITY * ftSec * ftSec) * 100; }
+function meanOf(a) { return a.length ? a.reduce((x, y) => x + y, 0) / a.length : null; }
+function sampleSd(a) {
+  if (a.length < 2) return 0;
+  const m = meanOf(a);
+  return Math.sqrt(a.reduce((s, x) => s + Math.pow(x - m, 2), 0) / (a.length - 1));
+}
+
+function setTopStatus(txt, cls = "") {
+  const el = document.getElementById("topStatus");
+  el.className = "status-pill" + (cls ? " " + cls : "");
+  document.getElementById("topStatusTxt").textContent = txt;
+}
+
+function setStatus(txt, isErr = false) {
+  statusMsg.textContent = txt;
+  statusMsg.style.color = isErr ? "#fda4af" : "#8fa3bf";
+}
+
+function updateCalMeta() {
+  const hz = fileFps * slowMoFactor;
+  const dtFileMs = 1000 / fileFps;
+  const dtRealMs = 1000 / hz;
+  // Erreur quantification max sur un saut de 38 cm (~556 ms) pour ±0.5 frame
+  const ftRef = 0.556;
+  const errCm = Math.abs(jumpHeightCm(ftRef + dtReal() * 0.5) - jumpHeightCm(ftRef));
+  document.getElementById("calMeta").textContent =
+    `1 frame = ${dtFileMs.toFixed(2)} ms vidéo = ${dtRealMs.toFixed(2)} ms réel (${hz} Hz, ${slowMoFactor.toFixed(1)}x) • Erreur quantif. ±${errCm.toFixed(2)} cm`;
+}
+
+function beep(freq = 880, durMs = 170) {
+  try {
+    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    const osc = ctx.createOscillator(), g = ctx.createGain();
+    osc.frequency.value = freq; g.gain.value = 0.12;
+    osc.connect(g); g.connect(ctx.destination);
+    osc.start(); setTimeout(() => { osc.stop(); ctx.close(); }, durMs);
+  } catch {}
+}
+
+function loadSessions() {
+  try {
+    const v2 = localStorage.getItem(STORAGE_KEY);
+    if (v2) return JSON.parse(v2);
+    const v1 = localStorage.getItem(LEGACY_KEY);
+    return v1 ? JSON.parse(v1) : [];
+  } catch { return []; }
+}
+function saveSessions(list) { localStorage.setItem(STORAGE_KEY, JSON.stringify(list)); }
+
+function computeStats(list) {
+  if (!list.length) return { jhMean: null, cv: null, ftMeanMs: null, ctMeanMs: null, ftCtMean: null, rsiModMean: null };
+  const h = list.map(j => j.jhCm), fts = list.map(j => j.ftMs);
+  const cts = list.map(j => j.ctMs).filter(v => v != null);
+  const ftcts = list.map(j => j.ftCt).filter(v => v != null);
+  const rsis = list.map(j => j.rsiMod).filter(v => v != null);
+  const jhMean = meanOf(h), sd = sampleSd(h);
+  return {
+    jhMean, cv: (jhMean > 0 && h.length >= 2) ? (sd / jhMean) * 100 : 0,
+    ftMeanMs: meanOf(fts), ctMeanMs: meanOf(cts), ftCtMean: meanOf(ftcts), rsiModMean: meanOf(rsis)
+  };
+}
+
+function computeBaseline(history, currentDate) {
+  const prior = history.filter(h => h.date < currentDate && typeof h.jhMean === "number").slice(-28).map(h => h.jhMean);
+  if (prior.length < 3) return null;
+  const mean = meanOf(prior), sd = sampleSd(prior);
+  return { mean, sd, swc: 0.5 * sd, n: prior.length };
+}
+function computeZScore(jhMean, history, currentDate) {
+  if (jhMean == null) return null;
+  const b = computeBaseline(history, currentDate);
+  if (!b) return null;
+  return b.sd < 0.15 ? 0 : (jhMean - b.mean) / b.sd;
+}
+
+/* ====== ANIMATION BIOMÉCANIQUE ARTICULÉE 240 FPS ====== */
+function getDemoBiomech(f) {
+  let phase = "Repos debout (mains hanches)";
+  let squat = 0;       // 0..1 profondeur du contre-mouvement
+  let liftPx = 0;      // hauteur des orteils au-dessus du sol
+  let plantar = 0;     // 0..1 extension de cheville (pointe)
+  let liveCm = 0;
+
+  for (const j of DEMO_JUMPS) {
+    if (f >= j.on && f < j.dip) {
+      const p = (f - j.on) / (j.dip - j.on);
+      squat = Math.sin(p * Math.PI * 0.5);
+      phase = `Saut ${j.id + 1} · Contre-mouvement (CT)`;
+      break;
+    } else if (f >= j.dip && f < j.to) {
+      const p = (f - j.dip) / (j.to - j.dip);
+      squat = Math.cos(p * Math.PI * 0.5);
+      plantar = Math.pow(p, 2.2);
+      phase = `Saut ${j.id + 1} · Poussée explosive`;
+      break;
+    } else if (f >= j.to && f <= j.ld) {
+      const p = (f - j.to) / (j.ld - j.to);
+      const ftSec = (j.ld - j.to) * dtReal();
+      const peakCm = jumpHeightCm(ftSec);
+      const env = 4 * p * (1 - p);
+      liveCm = peakCm * env;
+      liftPx = env * (peakCm * 2.45);
+      plantar = 1.0;
+      phase = `Saut ${j.id + 1} · Phase de vol (${liveCm.toFixed(1)} cm)`;
+      break;
+    } else if (f > j.ld && f <= j.rec) {
+      const p = (f - j.ld) / (j.rec - j.ld);
+      squat = Math.sin(p * Math.PI) * 0.65;
+      phase = `Saut ${j.id + 1} · Amorti réception`;
+      break;
+    }
+  }
+  return { phase, squat, liftPx, plantar, liveCm };
+}
+
+function drawDemoFrame(f) {
+  const w = simCanvas.width, h = simCanvas.height;
+  simCtx.clearRect(0, 0, w, h);
+
+  // Fond sombre + grille millimétrée de laboratoire
+  simCtx.fillStyle = "#060a12";
+  simCtx.fillRect(0, 0, w, h);
+
+  const groundY = (laserPct / 100) * h;
+  const bm = getDemoBiomech(f);
+  hudPhase.textContent = bm.phase;
+
+  simCtx.save();
+  if (zoomOn) {
+    const z = 2.5;
+    simCtx.translate(w * 0.5, groundY);
+    simCtx.scale(z, z);
+    simCtx.translate(-w * 0.5, -groundY + 12);
+  }
+
+  // Grille
+  simCtx.strokeStyle = "rgba(34, 211, 238, 0.065)";
+  simCtx.lineWidth = 1;
+  const step = 24;
+  for (let x = 0; x < w; x += step) {
+    simCtx.beginPath(); simCtx.moveTo(x, 0); simCtx.lineTo(x, h); simCtx.stroke();
+  }
+  for (let y = groundY; y > 0; y -= step) {
+    simCtx.beginPath(); simCtx.moveTo(0, y); simCtx.lineTo(w, y); simCtx.stroke();
+  }
+  for (let y = groundY + step; y < h; y += step) {
+    simCtx.beginPath(); simCtx.moveTo(0, y); simCtx.lineTo(w, y); simCtx.stroke();
+  }
+
+  // Ombre au sol sous l'athlète
+  const cx = w * 0.5;
+  const shadowScale = Math.max(0.35, 1 - bm.liftPx / 140);
+  simCtx.fillStyle = `rgba(0,0,0,${0.48 * shadowScale})`;
+  simCtx.beginPath();
+  simCtx.ellipse(cx + 4, groundY + 3, 28 * shadowScale, 5 * shadowScale, 0, 0, Math.PI * 2);
+  simCtx.fill();
+
+  // Calcul articulaire de profil (athlète tourné vers la droite)
+  const toeY = groundY - bm.liftPx;
+  const toeX = cx + 18;
+  const heelLift = bm.plantar * 14;
+  const heelX = cx - 12 + bm.plantar * 4;
+  const heelY = toeY - heelLift;
+  const ankleX = cx - 4 + bm.plantar * 5;
+  const ankleY = heelY - 10;
+
+  const shinLen = 62, thighLen = 64, torsoLen = 68;
+  const kneeFwd = 10 + bm.squat * 34;
+  const kneeX = ankleX + kneeFwd;
+  const kneeY = ankleY - Math.sqrt(Math.max(200, shinLen * shinLen - kneeFwd * kneeFwd));
+
+  const hipBack = 6 + bm.squat * 30;
+  const hipX = kneeX - hipBack;
+  const hipY = kneeY - Math.sqrt(Math.max(200, thighLen * thighLen - hipBack * hipBack));
+
+  const torsoLean = 4 + bm.squat * 26;
+  const shX = hipX + torsoLean;
+  const shY = hipY - Math.sqrt(Math.max(400, torsoLen * torsoLen - torsoLean * torsoLean));
+
+  const headX = shX + 3 + bm.squat * 4;
+  const headY = shY - 19;
+
+  // Jauge de hauteur en vol
+  if (bm.liftPx > 2) {
+    simCtx.save();
+    simCtx.strokeStyle = "rgba(16, 185, 129, 0.75)";
+    simCtx.setLineDash([4, 4]);
+    simCtx.lineWidth = 1.5;
+    simCtx.beginPath();
+    simCtx.moveTo(toeX + 26, groundY);
+    simCtx.lineTo(toeX + 26, toeY);
+    simCtx.stroke();
+    simCtx.setLineDash([]);
+    simCtx.fillStyle = "#6ee7b7";
+    simCtx.font = "bold 11px ui-monospace, Consolas, monospace";
+    simCtx.fillText(`+${bm.liveCm.toFixed(1)} cm`, toeX + 32, (groundY + toeY) * 0.5 + 4);
+    simCtx.restore();
+  }
+
+  // Chaussure / Pied biomécanique (émeraude/cyan)
+  simCtx.fillStyle = "#10b981";
+  simCtx.strokeStyle = "#34d399";
+  simCtx.lineWidth = 1.5;
+  simCtx.beginPath();
+  simCtx.moveTo(heelX, heelY);
+  simCtx.lineTo(toeX + 6, toeY);
+  simCtx.quadraticCurveTo(toeX + 10, toeY - 7, toeX - 2, toeY - 10);
+  simCtx.lineTo(ankleX + 4, ankleY);
+  simCtx.lineTo(heelX - 4, heelY - 7);
+  simCtx.closePath();
+  simCtx.fill();
+  simCtx.stroke();
+
+  // Tibia (gradient cyan -> blanc)
+  simCtx.lineCap = "round";
+  simCtx.strokeStyle = "#22d3ee";
+  simCtx.lineWidth = 10;
+  simCtx.beginPath(); simCtx.moveTo(ankleX, ankleY); simCtx.lineTo(kneeX, kneeY); simCtx.stroke();
+
+  // Cuisse
+  simCtx.strokeStyle = "#cbd5e1";
+  simCtx.lineWidth = 12;
+  simCtx.beginPath(); simCtx.moveTo(kneeX, kneeY); simCtx.lineTo(hipX, hipY); simCtx.stroke();
+
+  // Buste
+  simCtx.strokeStyle = "#f1f5f9";
+  simCtx.lineWidth = 15;
+  simCtx.beginPath(); simCtx.moveTo(hipX, hipY); simCtx.lineTo(shX, shY); simCtx.stroke();
+
+  // Bras verrouillé sur la hanche (protocole strict CMJ)
+  const elbowX = shX - 15 - bm.squat * 4;
+  const elbowY = (shY + hipY) * 0.52 + 2;
+  simCtx.strokeStyle = "#94a3b8";
+  simCtx.lineWidth = 7;
+  simCtx.lineJoin = "round";
+  simCtx.beginPath();
+  simCtx.moveTo(shX - 2, shY + 5);
+  simCtx.lineTo(elbowX, elbowY);
+  simCtx.lineTo(hipX + 2, hipY - 2);
+  simCtx.stroke();
+
+  // Tête
+  simCtx.fillStyle = "#f8fafc";
+  simCtx.beginPath(); simCtx.arc(headX, headY, 13, 0, Math.PI * 2); simCtx.fill();
+
+  // Repères articulaires lumineux (chevilles / genou / hanche)
+  for (const [jx, jy, col] of [[toeX + 4, toeY - 1, "#f43f5e"], [ankleX, ankleY, "#34d399"], [kneeX, kneeY, "#22d3ee"], [hipX, hipY, "#22d3ee"]]) {
+    simCtx.fillStyle = col;
+    simCtx.beginPath(); simCtx.arc(jx, jy, 3.2, 0, Math.PI * 2); simCtx.fill();
+  }
+
+  simCtx.restore();
+}
+
+function updateVideoTransform() {
+  if (zoomOn) {
+    vid.style.transformOrigin = `50% ${laserPct}%`;
+    vid.style.transform = "scale(2.5)";
+  } else {
+    vid.style.transform = "scale(1)";
+    vid.style.transformOrigin = "50% 50%";
+  }
+}
+
+function updateLaserUI() {
+  laserWrap.classList.toggle("hidden", !laserVisible);
+  laserWrap.style.top = `${laserPct.toFixed(1)}%`;
+  laserTag.textContent = `SOL ${laserPct.toFixed(1)}%`;
+  laserPctTxt.textContent = `${laserPct.toFixed(1)}%`;
+  if (demoMode) drawDemoFrame(currentFrame); else updateVideoTransform();
+}
+
+function renderStatsAndTable() {
+  const st = computeStats(jumps);
+  const zScore = computeZScore(st.jhMean, loadSessions(), document.getElementById("sessionDate").value);
+
+  document.getElementById("kpiJh").textContent = st.jhMean != null ? `${st.jhMean.toFixed(1)} cm` : "— cm";
+  const cvEl = document.getElementById("kpiCv");
+  cvEl.textContent = (st.cv != null && jumps.length >= 2) ? `${st.cv.toFixed(1)} %` : "— %";
+  cvEl.style.color = (jumps.length >= 2 && st.cv > 4.5) ? "#fda4af" : (jumps.length >= 2 && st.cv > 3.0) ? "#fcd34d" : "#6ee7b7";
+
+  document.getElementById("kpiFt").textContent = st.ftMeanMs != null ? `${st.ftMeanMs.toFixed(0)} ms` : "— ms";
+  document.getElementById("kpiFtCt").textContent = st.ftCtMean != null ? st.ftCtMean.toFixed(2) : "—";
+  document.getElementById("kpiRsiMod").textContent = st.rsiModMean != null ? st.rsiModMean.toFixed(2) : "—";
+  document.getElementById("kpiZ").textContent = zScore != null ? `${zScore >= 0 ? "+" : ""}${zScore.toFixed(2)}` : "—";
+
+  qcAlert.innerHTML = "";
+  if (jumps.length >= 2 && st.cv > 4.5) {
+    qcAlert.innerHTML = `<span class="badge b-bad">CV ${st.cv.toFixed(1)}% &gt; 4.5% (aberrant)</span>`;
+    setTopStatus("QC alerte", "warn");
+  } else if (jumps.length >= 2 && st.cv > 3.0) {
+    qcAlert.innerHTML = `<span class="badge b-warn">CV ${st.cv.toFixed(1)}% &gt; 3.0%</span>`;
+    setTopStatus("Vigilance CV", "warn");
+  } else if (jumps.length >= 3) {
+    qcAlert.innerHTML = `<span class="badge b-ok">3/3 essais · CV ${st.cv.toFixed(1)}%</span>`;
+    setTopStatus("Séance prête", "live");
+  } else if (jumps.length > 0) {
+    setTopStatus(`${jumps.length}/3 essais`, "live");
+  }
+
+  marksInfo.textContent = `Repères : Début CT=${pendingOnsetFrame ?? "—"} | Décollage=${pendingTakeoffFrame ?? "—"}`;
+
+  const tbody = document.getElementById("jumpsBody");
+  tbody.innerHTML = "";
+  jumps.forEach((j, idx) => {
+    const tr = document.createElement("tr");
+    tr.innerHTML = `<td>#${idx + 1}</td><td>${j.ftMs.toFixed(1)}</td><td style="color:var(--cyan-l);font-weight:700;">${j.jhCm.toFixed(1)}</td><td>${j.ctMs != null ? j.ctMs.toFixed(0) : "—"}</td><td>${j.ftCt != null ? j.ftCt.toFixed(2) : "—"}</td><td>${j.rsiMod != null ? j.rsiMod.toFixed(2) : "—"}</td><td><button data-del="${idx}" class="btn-sm" style="padding:2px 7px;">×</button></td>`;
+    tbody.appendChild(tr);
+  });
+  tbody.querySelectorAll("button[data-del]").forEach(btn => {
+    btn.onclick = () => { jumps.splice(Number(btn.dataset.del), 1); renderStatsAndTable(); };
+  });
+}
+
+function syncFrameDisplay(seekVideo = true) {
+  frameSlider.max = totalFrames;
+  frameSlider.value = currentFrame;
+  const vidSec = currentFrame / fileFps;
+  const realMs = currentFrame * dtReal() * 1000;
+  hudTl.innerHTML = `VID <b>${vidSec.toFixed(3)}s</b> RÉEL <b>${realMs.toFixed(1)}ms</b> F#<b>${currentFrame}</b>`;
+  if (demoMode) {
+    drawDemoFrame(currentFrame);
+  } else if (vid.src && seekVideo) {
+    vid.currentTime = vidSec;
+    updateVideoTransform();
+  }
+  renderStatsAndTable();
+}
+
+function stopPlayback() {
+  if (demoRaf) { cancelAnimationFrame(demoRaf); demoRaf = null; }
+  if (!vid.paused) vid.pause();
+  document.getElementById("btnPlay").textContent = "▶ Lecture";
+}
+
+function stepFrame(delta) {
+  stopPlayback();
+  currentFrame = Math.max(0, Math.min(totalFrames, currentFrame + delta));
+  syncFrameDisplay(true);
+}
+
+// Drag ligne laser sol au doigt ou à la souris sur la scène
+let draggingLaser = false;
+function setLaserFromClientY(clientY) {
+  const rect = stage.getBoundingClientRect();
+  const pct = ((clientY - rect.top) / rect.height) * 100;
+  laserPct = Math.max(15, Math.min(95, pct));
+  updateLaserUI();
+}
+stage.addEventListener("pointerdown", e => {
+  if (!laserVisible) return;
+  draggingLaser = true;
+  stage.setPointerCapture(e.pointerId);
+  setLaserFromClientY(e.clientY);
+});
+stage.addEventListener("pointermove", e => { if (draggingLaser) setLaserFromClientY(e.clientY); });
+stage.addEventListener("pointerup", () => { draggingLaser = false; });
+stage.addEventListener("pointercancel", () => { draggingLaser = false; });
+
+document.getElementById("btnLaserUp").onclick = () => { laserPct = Math.max(15, laserPct - 0.3); updateLaserUI(); };
+document.getElementById("btnLaserDown").onclick = () => { laserPct = Math.min(95, laserPct + 0.3); updateLaserUI(); };
+
+document.getElementById("btnToggleLaser").onclick = e => {
+  laserVisible = !laserVisible;
+  e.currentTarget.classList.toggle("on", laserVisible);
+  updateLaserUI();
+};
+document.getElementById("btnToggleZoom").onclick = e => {
+  zoomOn = !zoomOn;
+  e.currentTarget.classList.toggle("on", zoomOn);
+  if (demoMode) drawDemoFrame(currentFrame); else updateVideoTransform();
+};
+
+// Auto-détection (instantanée sur Démo, assistance locale sur vidéo réelle)
+document.getElementById("btnAutoDetect").onclick = () => {
+  if (demoMode) {
+    const j = DEMO_JUMPS[activeDemoJump] || DEMO_JUMPS[0];
+    const dt = dtReal();
+    const ftSec = (j.ld - j.to) * dt;
+    const ctSec = (j.to - j.on) * dt;
+    const jhCm = jumpHeightCm(ftSec);
+    jumps.push({
+      onset: j.on, takeoff: j.to, land: j.ld,
+      ftMs: ftSec * 1000, jhCm, ctMs: ctSec * 1000,
+      ftCt: ftSec / ctSec, rsiMod: (jhCm / 100) / ctSec
+    });
+    currentFrame = j.to;
+    activeDemoJump = (activeDemoJump + 1) % DEMO_JUMPS.length;
+    syncFrameDisplay(false);
+    setStatus(`Auto-détection Saut ${j.id + 1} : JH ${jhCm.toFixed(1)} cm · FT ${(ftSec*1000).toFixed(1)} ms · CT ${(ctSec*1000).toFixed(0)} ms.`);
+  } else {
+    setStatus("Sur vidéo réelle : place-toi au décollage avec Zoom Pieds 2.5x, puis utilise les boutons 1 / 2 / 3 (précision ±1 frame garantie).");
+  }
+};
+
+document.querySelectorAll(".demo-jump-btn").forEach(btn => {
+  btn.onclick = () => {
+    if (!demoMode) document.getElementById("btnDemo").click();
+    stopPlayback();
+    activeDemoJump = Number(btn.dataset.jump);
+    currentFrame = DEMO_JUMPS[activeDemoJump].on - 10;
+    syncFrameDisplay(false);
+    setStatus(`Positionné sur Saut ${activeDemoJump + 1} (Début CT ≈ F#${DEMO_JUMPS[activeDemoJump].on}, Décollage ≈ F#${DEMO_JUMPS[activeDemoJump].to}, Réception ≈ F#${DEMO_JUMPS[activeDemoJump].ld}).`);
+  };
+});
+
+document.querySelectorAll(".speed-btn").forEach(btn => {
+  btn.onclick = () => {
+    playbackRate = Number(btn.dataset.speed);
+    document.querySelectorAll(".speed-btn").forEach(b => b.classList.toggle("active", b === btn));
+    if (!demoMode) vid.playbackRate = playbackRate;
+  };
+});
+
+document.getElementById("btnPlay").onclick = () => {
+  if (demoMode) {
+    if (demoRaf) { stopPlayback(); return; }
+    document.getElementById("btnPlay").textContent = "❚❚ Pause";
+    lastDemoTs = performance.now();
+    const tick = now => {
+      const elapsedSec = (now - lastDemoTs) / 1000;
+      const advance = elapsedSec * fileFps * playbackRate;
+      if (advance >= 1) {
+        currentFrame = Math.min(totalFrames, currentFrame + Math.floor(advance));
+        lastDemoTs = now;
+        syncFrameDisplay(false);
+        if (currentFrame >= totalFrames) { stopPlayback(); return; }
+      }
+      demoRaf = requestAnimationFrame(tick);
+    };
+    demoRaf = requestAnimationFrame(tick);
+  } else if (vid.src) {
+    if (vid.paused) {
+      vid.playbackRate = playbackRate;
+      vid.play();
+      document.getElementById("btnPlay").textContent = "❚❚ Pause";
+    } else {
+      stopPlayback();
+    }
+  }
+};
+
+if ("requestVideoFrameCallback" in HTMLVideoElement.prototype) {
+  const onFrame = (now, meta) => {
+    if (!demoMode && !vid.paused) {
+      currentFrame = Math.max(0, Math.min(totalFrames, Math.round(meta.mediaTime * fileFps)));
+      syncFrameDisplay(false);
+    }
+    vid.requestVideoFrameCallback(onFrame);
+  };
+  vid.requestVideoFrameCallback(onFrame);
+} else {
+  vid.ontimeupdate = () => {
+    if (!demoMode && !vid.paused) {
+      currentFrame = Math.max(0, Math.min(totalFrames, Math.round(vid.currentTime * fileFps)));
+      syncFrameDisplay(false);
+    }
+  };
+}
+
+document.getElementById("camProfile").onchange = e => {
+  const [f, s] = e.target.value.split("|").map(Number);
+  fileFps = f; slowMoFactor = s;
+  updateCalMeta();
+  if (!demoMode && vid.duration) totalFrames = Math.max(1, Math.floor(vid.duration * fileFps));
+  syncFrameDisplay(false);
+};
+
+frameSlider.oninput = () => { stopPlayback(); currentFrame = Number(frameSlider.value); syncFrameDisplay(true); };
+document.getElementById("btnPrev10").onclick = () => stepFrame(-10);
+document.getElementById("btnPrev").onclick = () => stepFrame(-1);
+document.getElementById("btnNext").onclick = () => stepFrame(1);
+document.getElementById("btnNext10").onclick = () => stepFrame(10);
+document.addEventListener("keydown", e => {
+  if (e.target.tagName === "INPUT" || e.target.tagName === "SELECT") return;
+  if (e.key === "ArrowLeft") stepFrame(e.shiftKey ? -10 : -1);
+  if (e.key === "ArrowRight") stepFrame(e.shiftKey ? 10 : 1);
+  if (e.key === " ") { e.preventDefault(); document.getElementById("btnPlay").click(); }
+});
+
+document.getElementById("btnDemo").onclick = () => {
+  stopPlayback();
+  demoMode = true;
+  fileFps = 30; slowMoFactor = 8;
+  document.getElementById("camProfile").value = "30|8";
+  updateCalMeta();
+  vid.classList.add("hidden");
+  simCanvas.classList.remove("hidden");
+  document.getElementById("demoBar").classList.remove("hidden");
+  document.getElementById("sourcePill").textContent = "Démo 240fps (1/8x)";
+  totalFrames = 980;
+  currentFrame = 135;
+  activeDemoJump = 0;
+  pendingOnsetFrame = null; pendingTakeoffFrame = null;
+  setTopStatus("Démo 240Hz", "live");
+  syncFrameDisplay(false);
+};
+
+document.getElementById("vidInput").onchange = e => {
+  const file = e.target.files && e.target.files[0];
+  if (!file) return;
+  stopPlayback();
+  demoMode = false;
+  if (currentObjectUrl) URL.revokeObjectURL(currentObjectUrl);
+  currentObjectUrl = URL.createObjectURL(file);
+  simCanvas.classList.add("hidden");
+  document.getElementById("demoBar").classList.add("hidden");
+  vid.classList.remove("hidden");
+  vid.src = currentObjectUrl;
+  vid.onloadedmetadata = () => {
+    totalFrames = Math.max(1, Math.floor(vid.duration * fileFps));
+    currentFrame = 0;
+    jumps = []; pendingOnsetFrame = null; pendingTakeoffFrame = null;
+    document.getElementById("sourcePill").textContent = file.name.slice(0, 22);
+    hudPhase.textContent = "Vidéo chargée";
+    setTopStatus("Vidéo prête", "live");
+    syncFrameDisplay(true);
+  };
+};
+
+document.getElementById("btnOnset").onclick = () => {
+  pendingOnsetFrame = currentFrame;
+  renderStatsAndTable();
+  setStatus(`Début contre-mouvement (CT) marqué à F#${currentFrame}.`);
+};
+document.getElementById("btnTakeoff").onclick = () => {
+  pendingTakeoffFrame = currentFrame;
+  renderStatsAndTable();
+  setStatus(`Décollage marqué à F#${currentFrame}. Avance jusqu'au contact réception.`);
+};
+document.getElementById("btnLand").onclick = () => {
+  if (pendingTakeoffFrame == null) { setStatus("Marque d'abord le décollage (2. Décollage).", true); return; }
+  if (currentFrame <= pendingTakeoffFrame) { setStatus("La réception doit être après le décollage.", true); return; }
+  const dt = dtReal();
+  const ftSec = (currentFrame - pendingTakeoffFrame) * dt;
+  const ftMs = ftSec * 1000;
+  const jhCm = jumpHeightCm(ftSec);
+  let ctMs = null, ftCt = null, rsiMod = null;
+  if (pendingOnsetFrame != null && pendingOnsetFrame < pendingTakeoffFrame) {
+    const ctSec = (pendingTakeoffFrame - pendingOnsetFrame) * dt;
+    ctMs = ctSec * 1000; ftCt = ftSec / ctSec; rsiMod = (jhCm / 100) / ctSec;
+  }
+  jumps.push({ onset: pendingOnsetFrame, takeoff: pendingTakeoffFrame, land: currentFrame, ftMs, jhCm, ctMs, ftCt, rsiMod });
+  pendingOnsetFrame = null; pendingTakeoffFrame = null;
+  setStatus(`Essai #${jumps.length} : JH ${jhCm.toFixed(1)} cm · FT ${ftMs.toFixed(1)} ms${ctMs ? ` · CT ${ctMs.toFixed(0)} ms · RSImod ${rsiMod.toFixed(2)}` : ""}.`);
+  renderStatsAndTable();
+};
+document.getElementById("btnResetMarks").onclick = () => {
+  pendingOnsetFrame = null; pendingTakeoffFrame = null; renderStatsAndTable();
+};
+
+document.getElementById("btnSaveSession").onclick = () => {
+  if (!jumps.length) { setStatus("Marque au moins 1 saut avant d'enregistrer.", true); return; }
+  const date = document.getElementById("sessionDate").value;
+  const st = computeStats(jumps);
+  const sessions = loadSessions().filter(s => s.date !== date);
+  sessions.push({ date, ...st, n: jumps.length });
+  sessions.sort((a, b) => a.date.localeCompare(b.date));
+  saveSessions(sessions);
+  setStatus(`Séance ${date} enregistrée (${st.jhMean.toFixed(1)} cm, CV ${st.cv.toFixed(1)}%).`);
+  renderHistory(); renderStatsAndTable();
+};
+
+/* ====== TIMER REPOS 35s (ONGLET PROTOCOLE) ====== */
+function renderRing() {
+  const circ = 226.2;
+  document.getElementById("ringTxt").textContent = `${restSec}s`;
+  document.getElementById("ringArc").style.strokeDashoffset = (circ * (1 - restSec / 35)).toFixed(1);
+}
+document.getElementById("btnRestStart").onclick = () => {
+  if (restTimer) { clearInterval(restTimer); restTimer = null; document.getElementById("btnRestStart").textContent = "Reprendre"; return; }
+  if (restSec <= 0) restSec = 35;
+  document.getElementById("btnRestStart").textContent = "Pause";
+  restTimer = setInterval(() => {
+    restSec -= 1; renderRing();
+    if (restSec <= 0) {
+      clearInterval(restTimer); restTimer = null;
+      document.getElementById("btnRestStart").textContent = "Redémarrer 35s";
+      beep(960, 240);
+    }
+  }, 1000);
+};
+document.getElementById("btnRestReset").onclick = () => {
+  if (restTimer) { clearInterval(restTimer); restTimer = null; }
+  restSec = 35; renderRing();
+  document.getElementById("btnRestStart").textContent = "Démarrer 35s";
+};
+
+/* ====== TENDANCES & GRAPHIQUE SWC ====== */
+function renderHistory() {
+  const sessions = loadSessions();
+  const tbody = document.getElementById("historyBody");
+  tbody.innerHTML = "";
+  for (const s of [...sessions].reverse()) {
+    const z = computeZScore(s.jhMean, sessions, s.date);
+    let badge = '<span class="badge b-ok">OK</span>';
+    if (z !== null && z <= -1.5) badge = '<span class="badge b-bad">Fatigue</span>';
+    else if (z !== null && z < -0.5) badge = '<span class="badge b-warn">Vigil.</span>';
+    const tr = document.createElement("tr");
+    tr.innerHTML = `<td>${s.date.slice(5)}</td><td style="color:var(--cyan-l);font-weight:700;">${s.jhMean.toFixed(1)}</td><td>${(s.cv??0).toFixed(1)}%</td><td>${(s.ftMeanMs??0).toFixed(0)}</td><td>${s.ctMeanMs!=null?s.ctMeanMs.toFixed(0):"—"}</td><td>${s.rsiModMean!=null?s.rsiModMean.toFixed(2):"—"}</td><td>${z!==null?z.toFixed(2):"—"}</td><td>${badge}</td>`;
+    tbody.appendChild(tr);
+  }
+  drawTrendChart(sessions);
+}
+
+function drawTrendChart(sessions) {
+  const c = document.getElementById("trendCanvas");
+  const ctx = c.getContext("2d");
+  ctx.clearRect(0, 0, c.width, c.height);
+  if (!sessions.length) {
+    ctx.fillStyle = "#5f7494"; ctx.font = "13px system-ui";
+    ctx.fillText("Aucune séance enregistrée. Clique 'Charger 21j démo' pour prévisualiser.", 24, 130);
+    return;
+  }
+  const padL = 42, padR = 16, padT = 18, padB = 24;
+  const vals = sessions.map(s => s.jhMean);
+  const minV = Math.floor(Math.min(...vals) - 2.5), maxV = Math.ceil(Math.max(...vals) + 2.5);
+  const span = Math.max(1, maxV - minV);
+  const xAt = i => padL + (i / Math.max(1, sessions.length - 1)) * (c.width - padL - padR);
+  const yAt = v => c.height - padB - ((v - minV) / span) * (c.height - padT - padB);
+
+  ctx.strokeStyle = "#1f2e47"; ctx.fillStyle = "#8fa3bf"; ctx.font = "11px monospace";
+  for (let k = 0; k <= 4; k++) {
+    const v = minV + (span * k) / 4, y = yAt(v);
+    ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(c.width - padR, y); ctx.stroke();
+    ctx.fillText(v.toFixed(1), 6, y + 4);
+  }
+
+  const b = computeBaseline(sessions, "9999-12-31");
+  if (b) {
+    ctx.fillStyle = "rgba(34,211,238,0.14)";
+    const yHi = yAt(b.mean + b.swc), yLo = yAt(b.mean - b.swc);
+    ctx.fillRect(padL, yHi, c.width - padL - padR, Math.max(2, yLo - yHi));
+
+    ctx.save(); ctx.strokeStyle = "rgba(244,63,94,0.8)"; ctx.setLineDash([6, 4]); ctx.lineWidth = 1.5;
+    const yFat = yAt(b.mean - 1.5 * b.sd);
+    ctx.beginPath(); ctx.moveTo(padL, yFat); ctx.lineTo(c.width - padR, yFat); ctx.stroke();
+    ctx.restore();
+  }
+
+  ctx.strokeStyle = "#22d3ee"; ctx.lineWidth = 2.5; ctx.beginPath();
+  sessions.forEach((s, i) => { const x = xAt(i), y = yAt(s.jhMean); if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y); });
+  ctx.stroke();
+
+  sessions.forEach((s, i) => {
+    const z = computeZScore(s.jhMean, sessions, s.date);
+    ctx.fillStyle = (z !== null && z <= -1.5) ? "#f43f5e" : (z !== null && z < -0.5) ? "#f59e0b" : "#10b981";
+    ctx.beginPath(); ctx.arc(xAt(i), yAt(s.jhMean), 4.2, 0, Math.PI * 2); ctx.fill();
+  });
+}
+
+document.getElementById("btnSeed21").onclick = () => {
+  const base = new Date(), seeded = [];
+  for (let i = 20; i >= 0; i--) {
+    const d = new Date(base); d.setDate(d.getDate() - i);
+    const dip = i <= 1 ? -2.9 : 0;
+    const jhMean = Number((37.8 + Math.sin(i * 0.65) * 0.75 + dip).toFixed(1));
+    const ftSec = Math.sqrt(8 * (jhMean / 100) / GRAVITY);
+    const ctSec = 0.505 + (i <= 1 ? 0.065 : 0);
+    seeded.push({ date: d.toISOString().slice(0, 10), jhMean, cv: 1.7, ftMeanMs: Number((ftSec*1000).toFixed(1)), ctMeanMs: Number((ctSec*1000).toFixed(0)), ftCtMean: Number((ftSec/ctSec).toFixed(2)), rsiModMean: Number(((jhMean/100)/ctSec).toFixed(2)), n: 3 });
+  }
+  saveSessions(seeded); renderHistory();
+};
+document.getElementById("btnClearData").onclick = () => { localStorage.removeItem(STORAGE_KEY); renderHistory(); };
+
+/* ====== SYNC INTERVALS.ICU & EXPORT ====== */
+function readGlobalVaultIntervalsFallback() {
+  let vault = {};
+  try {
+    const raw = localStorage.getItem("GLOBAL_ATHLETE_VAULT_V1");
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        vault = parsed;
+      }
+    }
+  } catch {}
+  const cleanId = (v) => {
+    const s = typeof v === "string" ? v.trim() : "";
+    return s && s !== "0" ? s : "";
+  };
+  const cleanKey = (v) => (typeof v === "string" ? v.trim() : "");
+  return {
+    athleteId:
+      cleanId(vault.INTERVALS_ATHLETE_ID) ||
+      cleanId(localStorage.getItem("INTERVALS_ATHLETE_ID")),
+    apiKey:
+      cleanKey(vault.INTERVALS_API_KEY) ||
+      cleanKey(localStorage.getItem("INTERVALS_API_KEY")),
+  };
+}
+
+function getIcuConfig() {
+  let saved = {};
+  try { saved = JSON.parse(localStorage.getItem(ICU_KEY) || "{}"); } catch {}
+  const localId = typeof saved.athleteId === "string" ? saved.athleteId.trim() : "";
+  const localKey = typeof saved.apiKey === "string" ? saved.apiKey.trim() : "";
+  const fb = readGlobalVaultIntervalsFallback();
+  return {
+    athleteId: (localId && localId !== "0") ? localId : fb.athleteId,
+    apiKey: localKey || fb.apiKey,
+  };
+}
+
+const savedIcu = getIcuConfig();
+if (savedIcu.athleteId) document.getElementById("icuAthleteId").value = savedIcu.athleteId;
+if (savedIcu.apiKey) document.getElementById("icuApiKey").value = savedIcu.apiKey;
+document.getElementById("btnSaveIcu").onclick = () => {
+  localStorage.setItem(ICU_KEY, JSON.stringify({
+    athleteId: document.getElementById("icuAthleteId").value.trim(),
+    apiKey: document.getElementById("icuApiKey").value.trim()
+  }));
+  setStatus("Config Intervals.icu enregistrée localement.");
+};
+
+document.getElementById("btnPushIntervals").onclick = async () => {
+  const cfg = getIcuConfig();
+  const st = computeStats(jumps);
+  if (!cfg.athleteId || !cfg.apiKey || st.jhMean == null) {
+    setStatus("Renseigne Athlete ID + API Key (onglet Sync & PWA) et marque au moins 1 saut.", true); return;
+  }
+  const date = document.getElementById("sessionDate").value;
+  const payload = { CmjHeightCm: Number(st.jhMean.toFixed(2)), CmjCvPct: Number((st.cv||0).toFixed(2)), CmjFtMs: Number((st.ftMeanMs||0).toFixed(1)) };
+  if (st.ctMeanMs != null) { payload.CmjCtMs = Number(st.ctMeanMs.toFixed(0)); payload.CmjFtCt = Number(st.ftCtMean.toFixed(3)); payload.CmjRsiMod = Number(st.rsiModMean.toFixed(3)); }
+  try {
+    const res = await fetch(`https://intervals.icu/api/v1/athlete/${encodeURIComponent(cfg.athleteId)}/wellness/${date}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json", "Authorization": `Basic ${btoa("API_KEY:" + cfg.apiKey)}` },
+      body: JSON.stringify(payload)
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    setStatus(`Push Intervals.icu OK (${date}) : CmjHeightCm=${payload.CmjHeightCm}.`);
+  } catch (err) { setStatus(`Erreur push : ${err.message}`, true); }
+};
+
+function dlFile(name, content, mime) {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([content], { type: mime }));
+  a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+document.getElementById("btnExportCsv").onclick = () => {
+  const rows = ["date,jh_cm,cv_pct,ft_ms,ct_ms,ft_ct,rsi_mod,n"];
+  for (const s of loadSessions()) rows.push([s.date, s.jhMean?.toFixed(2)??"", s.cv?.toFixed(2)??"", s.ftMeanMs?.toFixed(1)??"", s.ctMeanMs?.toFixed(0)??"", s.ftCtMean?.toFixed(3)??"", s.rsiModMean?.toFixed(3)??"", s.n??""].join(","));
+  dlFile("cmj_sessions.csv", rows.join("\n"), "text/csv;charset=utf-8");
+};
+document.getElementById("btnExportJson").onclick = () => dlFile("cmj_sessions.json", JSON.stringify(loadSessions(), null, 2), "application/json");
+document.getElementById("importJsonInput").onchange = async e => {
+  const f = e.target.files && e.target.files[0]; if (!f) return;
+  try {
+    const p = JSON.parse(await f.text()); if (!Array.isArray(p)) throw new Error("JSON invalide");
+    saveSessions(p); renderHistory(); setStatus(`${p.length} séances importées.`);
+  } catch (err) { setStatus(`Erreur import : ${err.message}`, true); }
+};
+
+/* ====== NAVIGATION BASSE ====== */
+document.querySelectorAll(".bnav-btn").forEach(btn => {
+  btn.onclick = () => {
+    const target = btn.dataset.tab;
+    document.querySelectorAll(".bnav-btn").forEach(b => b.classList.toggle("active", b === btn));
+    for (const id of ["tab-analyse", "tab-protocole", "tab-tendances", "tab-sync"]) {
+      document.getElementById(id).classList.toggle("hidden", id !== target);
+    }
+    if (target === "tab-tendances") renderHistory();
+  };
+});
+
+// Init
+updateCalMeta();
+updateLaserUI();
+renderRing();
+currentFrame = 135;
+syncFrameDisplay(false);
+renderHistory();
+</script>
+</body>
+</html>

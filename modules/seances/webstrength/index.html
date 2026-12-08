@@ -1,0 +1,1613 @@
+<!DOCTYPE html>
+<html lang="fr">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://intervals.icu https://generativelanguage.googleapis.com https://script.google.com https://script.googleusercontent.com; object-src 'none'; base-uri 'self';"
+    />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover"
+    />
+    <meta name="color-scheme" content="dark" />
+    <meta name="theme-color" content="#0b0f19" />
+    <meta
+      name="description"
+      content="WebStrength — Préparation physique neuro-symbolique kBox & télémétrie Intervals.icu offline-first."
+    />
+    <title>WebStrength — PPG &amp; Isoinertiel</title>
+    <link rel="icon" type="image/svg+xml" href="./icon.svg" />
+    <link rel="apple-touch-icon" href="./icon.svg" />
+    <link rel="stylesheet" href="./styles.css" />
+    <script src="./errorGuard.js" defer></script>
+    <script type="module" src="./app.js"></script>
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="topbar-brand">
+        <img
+          src="./icon.svg"
+          alt=""
+          class="brand-icon"
+          width="32"
+          height="32"
+        />
+        <div class="brand-text">
+          <span class="brand-name">WebStrength</span>
+          <span class="brand-sub">PPG &amp; kBox</span>
+        </div>
+      </div>
+
+      <div class="topbar-status" aria-label="État système et synchronisation">
+        <span id="network-badge" class="status-pill is-online" role="status">
+          En ligne
+        </span>
+        <button
+          type="button"
+          id="outbox-flush-btn"
+          class="status-pill outbox-pill"
+          title="Synchroniser la file d'attente hors-ligne"
+          aria-live="polite"
+        >
+          Outbox : <strong id="outbox-count">0</strong>
+        </button>
+        <button
+          type="button"
+          id="intervals-status-pill"
+          class="status-pill status-pill-btn is-muted"
+          title="Configurer Intervals.icu dans le coffre-fort"
+        >
+          Intervals : —
+        </button>
+        <button
+          type="button"
+          id="gemini-status-pill"
+          class="status-pill status-pill-btn is-muted"
+          title="Configurer Gemini dans le coffre-fort"
+        >
+          Gemini : —
+        </button>
+        <button
+          type="button"
+          id="open-catalog-directory-btn"
+          class="status-pill status-pill-btn topbar-catalog-btn"
+          aria-controls="catalog-directory-view"
+          aria-expanded="false"
+          title="Ouvrir le catalogue complet avec aperçus SVG animés"
+        >
+          📚 Catalogue (60)
+        </button>
+        <button
+          type="button"
+          id="vault-toggle-btn"
+          class="icon-btn"
+          aria-label="Ouvrir le coffre-fort"
+          aria-controls="vault-drawer"
+          aria-expanded="false"
+        >
+          ⚙️
+        </button>
+      </div>
+    </header>
+
+    <div id="global-error-banner" class="error-banner" role="alert" hidden></div>
+
+    <aside
+      id="vault-drawer"
+      class="vault-drawer"
+      hidden
+      aria-label="Coffre-fort de configuration"
+    >
+      <div class="vault-card">
+        <div class="vault-header">
+          <h2>Coffre-Fort Local</h2>
+          <button
+            type="button"
+            id="vault-close-btn"
+            class="btn btn-ghost btn-sm"
+            aria-label="Fermer le coffre-fort"
+          >
+            Fermer ✕
+          </button>
+        </div>
+
+        <form id="vault-form" class="vault-form" autocomplete="off">
+          <div class="field-group">
+            <label for="vault-athlete-id">INTERVALS_ATHLETE_ID</label>
+            <input
+              id="vault-athlete-id"
+              name="INTERVALS_ATHLETE_ID"
+              type="text"
+              inputmode="text"
+              placeholder="0 (athlète du token)"
+            />
+            <small class="field-hint">ID Intervals.icu (ex. i763697 ou 0 pour le propriétaire de la clé).</small>
+          </div>
+
+          <div class="field-group">
+            <label for="vault-intervals-key">INTERVALS_API_KEY</label>
+            <div class="input-with-action">
+              <input
+                id="vault-intervals-key"
+                name="INTERVALS_API_KEY"
+                type="password"
+                placeholder="Clé API Intervals.icu"
+              />
+              <button
+                type="button"
+                id="toggle-intervals-key"
+                class="btn btn-ghost btn-sm"
+                aria-label="Afficher ou masquer la clé Intervals.icu"
+              >
+                Afficher
+              </button>
+            </div>
+            <small class="field-hint">Clé API Intervals.icu (Settings → Developer Settings). Stockée localement uniquement.</small>
+          </div>
+
+          <div class="field-group">
+            <label for="vault-gemini-key">GEMINI_API_KEY</label>
+            <div class="input-with-action">
+              <input
+                id="vault-gemini-key"
+                name="GEMINI_API_KEY"
+                type="password"
+                placeholder="Clé API Google Gemini (optionnelle)"
+              />
+              <button
+                type="button"
+                id="toggle-gemini-key"
+                class="btn btn-ghost btn-sm"
+                aria-label="Afficher ou masquer la clé Gemini"
+              >
+                Afficher
+              </button>
+            </div>
+            <small class="field-hint">Optionnelle : génère la séance via Gemini ; sinon le moteur local prend le relais instantanément.</small>
+          </div>
+
+          <div class="field-group">
+            <label for="vault-llm-model">LLM_MODEL</label>
+            <div class="input-with-action">
+              <select id="vault-llm-model" name="LLM_MODEL">
+                <option value="gemini-3.8-flash">gemini-3.8-flash</option>
+                <option value="gemini-3.5-flash" selected>gemini-3.5-flash</option>
+                <option value="gemini-3.5-flash-lite">gemini-3.5-flash-lite</option>
+                <option value="gemini-flash-latest">gemini-flash-latest</option>
+                <option value="gemini-4-hydrogen">gemini-4-hydrogen</option>
+                <option value="gemini-2.5-flash">gemini-2.5-flash</option>
+              </select>
+              <button
+                type="button"
+                id="refresh-models-btn"
+                class="btn btn-ghost btn-sm"
+                title="Actualiser la liste des modèles Gemini du compte"
+                aria-label="Actualiser la liste des modèles Gemini"
+              >
+                ↻ Modèles
+              </button>
+            </div>
+            <small class="field-hint">Mis à jour automatiquement au démarrage si un modèle devient obsolète (cache partagé PhysioPulse).</small>
+          </div>
+
+          <div class="vault-actions">
+            <button type="submit" id="vault-save-btn" class="btn btn-primary">
+              Sauvegarder
+            </button>
+            <button
+              type="button"
+              id="vault-export-btn"
+              class="btn btn-secondary"
+            >
+              Exporter JSON
+            </button>
+            <button
+              type="button"
+              id="vault-import-btn"
+              class="btn btn-secondary"
+            >
+              Importer JSON
+            </button>
+            <input
+              id="vault-import-file"
+              type="file"
+              accept="application/json,.json"
+              hidden
+            />
+          </div>
+        </form>
+
+        <section class="vault-drive-section" aria-labelledby="vault-drive-title">
+          <h3 id="vault-drive-title" class="vault-section-title">Sync Google Drive (Exos perso)</h3>
+
+          <div class="field-group">
+            <label for="vault-drive-webhook-url">DRIVE_WEBHOOK_URL</label>
+            <small id="vault-drive-url-hint" class="field-hint">
+              URL HTTPS du déploiement Google Apps Script (/exec).
+            </small>
+            <input
+              id="vault-drive-webhook-url"
+              name="DRIVE_WEBHOOK_URL"
+              type="url"
+              pattern="https://.*"
+              inputmode="url"
+              placeholder="https://script.google.com/macros/s/.../exec"
+              aria-describedby="vault-drive-url-hint"
+              aria-invalid="false"
+              data-error="vault-drive-url-error"
+            />
+            <p id="vault-drive-url-error" class="field-error-msg">
+              <span role="img" aria-label="Erreur">❌</span> Saisissez une URL HTTPS valide (https://script.google.com/macros/s/.../exec).
+            </p>
+          </div>
+
+          <div class="field-group">
+            <label for="vault-drive-webhook-secret">DRIVE_WEBHOOK_SECRET</label>
+            <div class="input-with-action">
+              <input
+                id="vault-drive-webhook-secret"
+                name="DRIVE_WEBHOOK_SECRET"
+                type="password"
+                placeholder="Jeton secret partagé"
+              />
+              <button
+                type="button"
+                id="toggle-drive-secret"
+                class="btn btn-ghost btn-sm"
+                aria-label="Afficher ou masquer le secret Drive"
+              >
+                Afficher
+              </button>
+            </div>
+            <small class="field-hint">Optionnel mais recommandé : doit correspondre à SHARED_SECRET dans Code.gs.</small>
+          </div>
+
+          <div class="vault-drive-actions">
+            <button
+              type="button"
+              id="vault-save-drive-btn"
+              class="btn btn-secondary"
+            >
+              💾 Enregistrer Drive
+            </button>
+            <button
+              type="button"
+              id="vault-push-drive-exos-btn"
+              class="btn btn-primary"
+              disabled
+            >
+              ☁️ Envoyer exos sur Drive
+            </button>
+            <button
+              type="button"
+              id="vault-export-custom-exos-btn"
+              class="btn btn-secondary"
+              disabled
+            >
+              📦 Télécharger JSON
+            </button>
+          </div>
+
+          <p
+            id="vault-drive-status"
+            class="status-message"
+            role="status"
+            aria-live="polite"
+          ></p>
+        </section>
+
+        <div class="vault-provision">
+          <button
+            type="button"
+            id="vault-check-fields-btn"
+            class="btn btn-outline btn-block"
+          >
+            Vérifier / Créer les 3 Custom Fields Intervals.icu
+          </button>
+          <small class="field-hint">Crée les 3 colonnes personnalisées sur Intervals.icu (EccentricStrainIndex, PpgEffectiveTut, StrengthCompliancePct).</small>
+          <p
+            id="custom-fields-status"
+            class="status-message"
+            role="status"
+            aria-live="polite"
+          ></p>
+          <button
+            type="button"
+            id="vault-send-test-btn"
+            class="btn btn-secondary btn-block"
+          >
+            🧪 Envoyer une séance test sur Intervals.icu
+          </button>
+          <small class="field-hint">Pousse une séance fictive idempotente (external_id: pwa_strength_test_sandbox) pour valider la synchro.</small>
+          <p
+            id="test-workout-status"
+            class="status-message"
+            role="status"
+            aria-live="polite"
+          ></p>
+          <p
+            id="vault-feedback"
+            class="status-message"
+            role="status"
+            aria-live="polite"
+          ></p>
+        </div>
+      </div>
+    </aside>
+
+    <main class="app-main">
+      <!-- ÉTAPE 1 : CONTEXTE & GATEKEEPER 1-CLIC -->
+      <section id="step-1" class="step-view" aria-labelledby="step-1-title">
+        <div class="section-head">
+          <div>
+            <p class="step-eyebrow">Étape 1 / 3</p>
+            <h1 id="step-1-title">Contexte Physiologique &amp; Gatekeeper</h1>
+          </div>
+          <button
+            type="button"
+            id="refresh-context-btn"
+            class="btn btn-secondary btn-sm"
+          >
+            Actualiser Contexte
+          </button>
+        </div>
+
+        <article class="card context-banner" aria-label="Contexte J0 et J-7">
+          <p
+            id="context-status"
+            class="context-status-line"
+            role="status"
+            aria-live="polite"
+          >
+            Chargement du contexte athlète…
+          </p>
+          <div class="context-grid">
+            <div class="context-metric">
+              <span class="metric-label">HRV J0 vs 7j</span>
+              <strong id="ctx-hrv" class="metric-value">—</strong>
+              <small class="metric-hint">Ratio J0/7j ≥ 0.90 = SNC disponible</small>
+            </div>
+            <div class="context-metric">
+              <span class="metric-label">PVT &amp; Handgrip (G/D)</span>
+              <strong id="ctx-neuro" class="metric-value">—</strong>
+              <small class="metric-hint">Vigilance (&lt;300 ms) &amp; force préhension</small>
+            </div>
+            <div class="context-metric">
+              <span class="metric-label">Vélo veille &amp; Load 7j</span>
+              <strong id="ctx-bike" class="metric-value">—</strong>
+              <small class="metric-hint">&gt; 4h veille → active décharge L4-L5 (Règle 2)</small>
+            </div>
+            <div class="context-metric">
+              <span class="metric-label">Dernier Excentrique / N-1</span>
+              <strong id="ctx-ecc" class="metric-value">—</strong>
+              <small class="metric-hint">&lt; 36h → coupe kBox jambes (Règle 1) · Alterne Genou/Hanche</small>
+            </div>
+          </div>
+        </article>
+
+        <article class="card control-card">
+          <h2>Readiness du Jour</h2>
+          <p class="field-hint">Pré-calculé depuis HRV/PVT. Conditionne le palier d'inertie kBox maximal autorisé.</p>
+          <div
+            class="segmented-row"
+            role="group"
+            aria-label="Sélecteur rapide Readiness"
+          >
+            <button
+              type="button"
+              class="seg-btn is-active"
+              data-readiness="OPTIMAL"
+              aria-pressed="true"
+            >
+              <span>OPTIMAL</span>
+              <small class="seg-sub">0.075 autorisé</small>
+            </button>
+            <button
+              type="button"
+              class="seg-btn"
+              data-readiness="MODERATE"
+              aria-pressed="false"
+            >
+              <span>MODERATE</span>
+              <small class="seg-sub">Max 0.050</small>
+            </button>
+            <button
+              type="button"
+              class="seg-btn"
+              data-readiness="COMPROMISED"
+              aria-pressed="false"
+            >
+              <span>COMPROMISED</span>
+              <small class="seg-sub">Volume allégé</small>
+            </button>
+          </div>
+
+          <label class="switch-label" for="lumbar-switch">
+            <span class="switch-copy">
+              <strong>Raideur Lombaire</strong>
+              <small>Règle 2 : interdit Squat Harnais &amp; RDL barre, remplace par Belt Squat &amp; Hip Thrust (0 compression L4-L5).</small>
+            </span>
+            <input
+              id="lumbar-switch"
+              type="checkbox"
+              switch
+              role="switch"
+              aria-checked="false"
+            />
+          </label>
+
+          <div id="equipment-availability-card" class="equipment-card">
+            <div class="equipment-card-header">
+              <strong>Matériel disponible</strong>
+              <div class="equipment-presets" role="group" aria-label="Pré-réglages matériel">
+                <button
+                  type="button"
+                  class="equipment-preset-btn is-active"
+                  data-equip-preset="ALL"
+                  aria-pressed="true"
+                >
+                  Complet
+                </button>
+                <button
+                  type="button"
+                  class="equipment-preset-btn"
+                  data-equip-preset="NO_KBOX"
+                  aria-pressed="false"
+                >
+                  Sans kBox
+                </button>
+                <button
+                  type="button"
+                  class="equipment-preset-btn"
+                  data-equip-preset="TRAVEL"
+                  aria-pressed="false"
+                >
+                  Élast. + PDC
+                </button>
+                <button
+                  type="button"
+                  class="equipment-preset-btn"
+                  data-equip-preset="PDC_ONLY"
+                  aria-pressed="false"
+                >
+                  PDC seul
+                </button>
+              </div>
+            </div>
+            <div class="equipment-chips" role="group" aria-label="Équipements disponibles">
+              <button
+                type="button"
+                class="equipment-chip"
+                data-equip-toggle="KBOX"
+                aria-pressed="true"
+              >
+                kBox
+              </button>
+              <button
+                type="button"
+                class="equipment-chip"
+                data-equip-toggle="BAND"
+                aria-pressed="true"
+              >
+                Élastiques
+              </button>
+              <button
+                type="button"
+                class="equipment-chip"
+                data-equip-toggle="DUMBBELL"
+                aria-pressed="true"
+              >
+                Haltères
+              </button>
+              <button
+                type="button"
+                class="equipment-chip"
+                data-equip-toggle="BARBELL"
+                aria-pressed="true"
+              >
+                Barre
+              </button>
+              <button
+                type="button"
+                class="equipment-chip"
+                data-equip-toggle="KETTLEBELL"
+                aria-pressed="true"
+              >
+                Kettlebell
+              </button>
+              <button
+                type="button"
+                class="equipment-chip"
+                data-equip-toggle="AB_WHEEL"
+                aria-pressed="true"
+              >
+                Roue abdo
+              </button>
+              <button
+                type="button"
+                class="equipment-chip"
+                data-equip-toggle="PDC"
+                aria-pressed="true"
+              >
+                PDC
+              </button>
+            </div>
+          </div>
+        </article>
+
+        <section class="gatekeeper-section" aria-label="Sélection Gatekeeper 1-Tap">
+          <h2>Charge Vélo de Demain (1 tap → Séance)</h2>
+          <div class="gatekeeper-stack">
+            <button
+              type="button"
+              class="gate-btn gate-green"
+              data-gate="GREEN"
+            >
+              <span class="gate-title">🟢 GREEN</span>
+              <span class="gate-desc">Demain : Z1 / Z2 / Repos</span>
+              <span class="gate-impact">→ Surcharge excentrique autorisée (kBox jusqu'à 0.075 kg·m², 35–40 min)</span>
+            </button>
+            <button
+              type="button"
+              class="gate-btn gate-orange"
+              data-gate="ORANGE"
+            >
+              <span class="gate-title">🟠 ORANGE</span>
+              <span class="gate-desc">Demain : SweetSpot / Seuil / Sortie D+</span>
+              <span class="gate-impact">→ Inertie plafonnée à 0.050 kg·m², k_ecc 1.3, max 3 séries (35 min)</span>
+            </button>
+            <button
+              type="button"
+              class="gate-btn gate-red"
+              data-gate="RED"
+            >
+              <span class="gate-title">🔴 RED</span>
+              <span class="gate-desc"
+                >Demain : PMA / VO2max / Course / Jambes lourdes</span
+              >
+              <span class="gate-impact">→ Zéro kBox jambes (Règle 1) : gainage, mobilité &amp; haut du corps (22 min)</span>
+            </button>
+          </div>
+          <p
+            id="generation-status"
+            class="status-message"
+            role="status"
+            aria-live="polite"
+          ></p>
+        </section>
+
+        <section class="free-modes-section" aria-label="Modes libres et import Markdown">
+          <h2>Modes Libres (Offline &amp; Import)</h2>
+          <div class="free-modes-row">
+            <button type="button" id="open-free-builder-btn" class="btn btn-secondary free-mode-btn">
+              ✏️ Construire une Séance Libre
+            </button>
+            <button type="button" id="open-md-import-btn" class="btn btn-secondary free-mode-btn">
+              📥 Importer un Markdown
+            </button>
+          </div>
+        </section>
+      </section>
+
+      <!-- ÉTAPE 2 : EXÉCUTION & VALIDATION TACTILE -->
+      <section
+        id="step-2"
+        class="step-view"
+        hidden
+        aria-labelledby="plan-theme"
+      >
+        <div class="step2-top-actions">
+          <button
+            type="button"
+            id="back-step1-btn"
+            class="btn btn-secondary btn-sm"
+          >
+            ← Étape 1
+          </button>
+          <span id="plan-source-badge" class="source-badge">Fallback Local</span>
+        </div>
+
+        <article class="card plan-summary-card">
+          <h1 id="plan-theme">Séance WebStrength</h1>
+          <p id="plan-rationale" class="plan-rationale"></p>
+          <div
+            id="plan-rules"
+            class="rules-row"
+            aria-label="Règles symboliques actives"
+          ></div>
+        </article>
+
+        <p
+          id="step2-promote-status"
+          class="status-message"
+          role="status"
+          aria-live="polite"
+        ></p>
+
+        <article class="card timers-card" aria-label="Chronomètre et minuteur de repos">
+          <div class="timer-panel">
+            <div class="timer-readout">
+              <span class="timer-label">Chrono Séance</span>
+              <strong id="session-chrono-display" class="timer-digits">00:00</strong>
+            </div>
+            <div class="timer-actions">
+              <button
+                type="button"
+                id="chrono-toggle-btn"
+                class="btn btn-secondary btn-sm"
+              >
+                Pause
+              </button>
+              <button
+                type="button"
+                id="chrono-reset-btn"
+                class="btn btn-ghost btn-sm"
+              >
+                RAZ
+              </button>
+            </div>
+          </div>
+
+          <div class="timer-panel">
+            <div class="timer-readout">
+              <span class="timer-label">Repos</span>
+              <strong id="rest-timer-display" class="timer-digits">00:00</strong>
+            </div>
+            <div class="rest-buttons">
+              <button
+                type="button"
+                id="rest-auto-btn"
+                class="btn btn-primary btn-sm"
+              >
+                Auto 2m30 / 1m30
+              </button>
+              <button
+                type="button"
+                class="btn btn-secondary btn-sm"
+                data-rest-sec="60"
+              >
+                60s
+              </button>
+              <button
+                type="button"
+                class="btn btn-secondary btn-sm"
+                data-rest-sec="90"
+              >
+                90s
+              </button>
+              <button
+                type="button"
+                class="btn btn-secondary btn-sm"
+                data-rest-sec="150"
+              >
+                150s
+              </button>
+              <button
+                type="button"
+                id="rest-stop-btn"
+                class="btn btn-ghost btn-sm"
+              >
+                Stop
+              </button>
+            </div>
+          </div>
+          <p class="field-hint">2m30 (150s) auto sur kBox ≥ 0.050 kg·m² (recharge ATP-PCr &amp; SNC) · 60–90s sur gainage/haltères.</p>
+        </article>
+
+        <div id="blocks-container" class="blocks-container"></div>
+
+        <article class="card globals-card" aria-label="Paramètres globaux de séance">
+          <h2>Ressenti &amp; Paramètres Globaux</h2>
+
+          <div class="global-group">
+            <span class="global-label">1. Intention Excentrique (k_ecc)</span>
+            <small class="field-hint">Intensité du freinage excentrique au retournement (multiplie directement le Strain Excentrique).</small>
+            <div class="segmented-row" role="group" aria-label="Intention excentrique">
+              <button
+                type="button"
+                class="seg-btn"
+                data-kecc="1.0"
+                aria-pressed="false"
+              >
+                <span>Fluide (1.0)</span>
+                <small class="seg-sub">Amorti souple</small>
+              </button>
+              <button
+                type="button"
+                class="seg-btn"
+                data-kecc="1.3"
+                aria-pressed="false"
+              >
+                <span>Contrôlé (1.3)</span>
+                <small class="seg-sub">Freinage franc</small>
+              </button>
+              <button
+                type="button"
+                class="seg-btn"
+                data-kecc="1.7"
+                aria-pressed="false"
+              >
+                <span>Agressif Tardif (1.7)</span>
+                <small class="seg-sub">Arrêt brutal bas</small>
+              </button>
+            </div>
+          </div>
+
+          <div class="global-group">
+            <span class="global-label">2. RIR Moyen (Répétitions en Réserve)</span>
+            <small class="field-hint">Répétitions en réserve avant dégradation technique (pondère le stress des haltères Pôle B).</small>
+            <div class="segmented-row" role="group" aria-label="RIR moyen">
+              <button
+                type="button"
+                class="seg-btn"
+                data-rir="0.5"
+                aria-pressed="false"
+              >
+                <span>0-1</span>
+                <small class="seg-sub">Échec proche</small>
+              </button>
+              <button
+                type="button"
+                class="seg-btn"
+                data-rir="2"
+                aria-pressed="false"
+              >
+                <span>2</span>
+                <small class="seg-sub">Cible PPG</small>
+              </button>
+              <button
+                type="button"
+                class="seg-btn"
+                data-rir="3"
+                aria-pressed="false"
+              >
+                <span>3</span>
+                <small class="seg-sub">Marge sûre</small>
+              </button>
+              <button
+                type="button"
+                class="seg-btn"
+                data-rir="4"
+                aria-pressed="false"
+              >
+                <span>4+</span>
+                <small class="seg-sub">Vitesse/léger</small>
+              </button>
+            </div>
+          </div>
+
+          <div class="global-group">
+            <span class="global-label">3. sRPE Global (1 à 10)</span>
+            <small class="field-hint">Pénibilité globale perçue : 1–4 Facile · 5–6 Modéré · 7 Cible standard · 8–9 Très dur · 10 Max.</small>
+            <div
+              id="rpe-grid"
+              class="rpe-grid"
+              role="group"
+              aria-label="sRPE global de 1 à 10"
+            >
+              <button type="button" class="rpe-btn" data-rpe="1">1</button>
+              <button type="button" class="rpe-btn" data-rpe="2">2</button>
+              <button type="button" class="rpe-btn" data-rpe="3">3</button>
+              <button type="button" class="rpe-btn" data-rpe="4">4</button>
+              <button type="button" class="rpe-btn" data-rpe="5">5</button>
+              <button type="button" class="rpe-btn" data-rpe="6">6</button>
+              <button type="button" class="rpe-btn" data-rpe="7">7</button>
+              <button type="button" class="rpe-btn" data-rpe="8">8</button>
+              <button type="button" class="rpe-btn" data-rpe="9">9</button>
+              <button type="button" class="rpe-btn" data-rpe="10">10</button>
+            </div>
+          </div>
+
+          <div class="global-group">
+            <span class="global-label">Durée Totale Séance</span>
+            <small class="field-hint">Durée totale pauses incluses (le repos compte à 20% dans le Load final vs 100% pour le TUT).</small>
+            <div class="duration-row">
+              <button
+                type="button"
+                id="duration-minus-btn"
+                class="btn btn-secondary stepper-btn"
+                aria-label="Retirer 1 minute"
+              >
+                -1m
+              </button>
+              <strong id="duration-display" class="duration-value">35:00 (35 min)</strong>
+              <button
+                type="button"
+                id="duration-plus-btn"
+                class="btn btn-secondary stepper-btn"
+                aria-label="Ajouter 1 minute"
+              >
+                +1m
+              </button>
+              <button
+                type="button"
+                id="sync-chrono-btn"
+                class="btn btn-outline btn-sm"
+              >
+                Sync Chrono
+              </button>
+            </div>
+          </div>
+
+          <div class="global-group">
+            <label class="global-label" for="session-notes"
+              >Note Rapide (optionnelle)</label
+            >
+            <div class="note-row">
+              <input
+                id="session-notes"
+                type="text"
+                maxlength="240"
+                placeholder="Sensation tendon, angle genou, qualité freinage…"
+              />
+              <button
+                type="button"
+                id="voice-note-btn"
+                class="btn btn-secondary btn-sm"
+                hidden
+              >
+                🎙️ Dictée
+              </button>
+            </div>
+          </div>
+        </article>
+
+        <!-- BARRE DE TÉLÉMÉTRIE LIVE STICKY BOTTOM -->
+        <div
+          id="live-telemetry-bar"
+          class="live-telemetry-bar"
+          aria-label="Télémétrie live de la séance"
+        >
+          <div class="telemetry-metrics">
+            <div class="tele-item">
+              <span class="tele-label">Load</span>
+              <strong id="live-load" class="tele-value">0</strong>
+              <span class="tele-sub">TSS systémique</span>
+            </div>
+            <div class="tele-item">
+              <span class="tele-label">Strain Ecc</span>
+              <strong id="live-strain" class="tele-value is-strain-green">0</strong>
+              <span class="tele-sub">&lt;80🟢 80-180🟠 &gt;180🔴</span>
+            </div>
+            <div class="tele-item">
+              <span class="tele-label">TUT</span>
+              <strong id="live-tut" class="tele-value">0s</strong>
+              <span class="tele-sub">Temps sous tension</span>
+            </div>
+            <div class="tele-item">
+              <span class="tele-label">Compliance</span>
+              <strong id="live-compliance" class="tele-value">100%</strong>
+              <span class="tele-sub">Séries validées</span>
+            </div>
+          </div>
+          <button
+            type="button"
+            id="submit-session-btn"
+            class="btn btn-primary btn-push"
+          >
+            Valider &amp; Push Intervals.icu
+          </button>
+        </div>
+      </section>
+
+      <!-- ÉTAPE 3 : CONFIRMATION & PAYLOAD -->
+      <section
+        id="step-3"
+        class="step-view"
+        hidden
+        aria-labelledby="step-3-title"
+      >
+        <div class="section-head">
+          <div>
+            <p class="step-eyebrow">Étape 3 / 3</p>
+            <h1 id="step-3-title">Confirmation &amp; Télémétrie</h1>
+          </div>
+        </div>
+
+        <article
+          id="step3-status-banner"
+          class="card status-banner"
+          role="status"
+          aria-live="polite"
+        ></article>
+
+        <div class="step3-metrics-grid">
+          <div class="card metric-box">
+            <span class="metric-label">Load</span>
+            <strong id="step3-load" class="metric-big">0</strong>
+            <small class="metric-hint">TSS systémique</small>
+          </div>
+          <div class="card metric-box">
+            <span class="metric-label">Strain Ecc</span>
+            <strong id="step3-strain" class="metric-big">0</strong>
+            <small class="metric-hint">&lt;80🟢 80-180🟠 &gt;180🔴</small>
+          </div>
+          <div class="card metric-box">
+            <span class="metric-label">TUT Effectif</span>
+            <strong id="step3-tut" class="metric-big">0s</strong>
+            <small class="metric-hint">Temps sous tension</small>
+          </div>
+          <div class="card metric-box">
+            <span class="metric-label">Compliance</span>
+            <strong id="step3-compliance" class="metric-big">0%</strong>
+            <small class="metric-hint">Séries validées</small>
+          </div>
+        </div>
+
+        <article class="card payload-card">
+          <div class="payload-head">
+            <h2>Aperçu Markdown &amp; [TELEMETRY_JSON]</h2>
+            <button
+              type="button"
+              id="copy-payload-btn"
+              class="btn btn-secondary btn-sm"
+            >
+              Copier
+            </button>
+          </div>
+          <pre class="payload-pre"><code id="step3-payload-preview"></code></pre>
+        </article>
+
+        <button
+          type="button"
+          id="new-session-btn"
+          class="btn btn-primary btn-block btn-lg"
+        >
+          Nouvelle Séance
+        </button>
+      </section>
+
+      <section
+        id="catalog-directory-view"
+        class="step-view directory-view"
+        hidden
+        aria-labelledby="directory-view-title"
+      >
+        <div class="directory-sticky-bar">
+          <button
+            type="button"
+            id="close-catalog-directory-btn"
+            class="btn btn-secondary btn-sm"
+          >
+            ← Retour à la séance
+          </button>
+          <h2 id="directory-view-title" class="directory-view-title">
+            Catalogue Complet
+          </h2>
+          <span
+            id="directory-results-count"
+            class="status-pill"
+            role="status"
+            aria-live="polite"
+          >
+            60 exercices
+          </span>
+          <button
+            type="button"
+            id="directory-builder-toggle-btn"
+            class="btn btn-secondary btn-sm directory-builder-toggle"
+            aria-controls="directory-builder-panel"
+            aria-expanded="false"
+          >
+            Séance (<span id="directory-builder-count">0</span>)
+          </button>
+        </div>
+
+        <div id="directory-builder-ribbon" class="directory-builder-ribbon" hidden>
+          <span id="directory-builder-ribbon-text" class="directory-builder-ribbon-text">0 exercice sélectionné</span>
+          <div class="directory-builder-ribbon-actions">
+            <button type="button" id="directory-ribbon-open-btn" class="btn btn-secondary btn-sm">Voir la séance</button>
+            <button type="button" id="directory-ribbon-launch-btn" class="btn btn-primary btn-sm">▶ Lancer</button>
+          </div>
+        </div>
+
+        <search class="directory-search-box">
+          <label for="directory-search-input" class="free-search-label">
+            Rechercher par nom, ID ou objectif
+          </label>
+          <div class="directory-search-row">
+            <input
+              type="search"
+              id="directory-search-input"
+              name="directory_search"
+              class="free-search-input"
+              placeholder="Ex : traction pronation, pogo, kBox, roue…"
+              autocorrect="off"
+              autocapitalize="none"
+              spellcheck="false"
+              enterkeyhint="search"
+              autocomplete="off"
+              value=""
+            />
+            <button
+              type="button"
+              id="directory-search-clear-btn"
+              class="btn btn-secondary btn-sm directory-search-clear-btn"
+              hidden
+              aria-label="Effacer la recherche du catalogue"
+            >
+              Effacer
+            </button>
+          </div>
+        </search>
+
+        <div
+          class="segmented directory-filter-row"
+          role="group"
+          aria-label="Filtrer par catégorie"
+        >
+          <button
+            type="button"
+            class="seg-btn seg-cat-btn is-active"
+            data-dir-category="ALL"
+            aria-pressed="true"
+          >
+            Toutes
+          </button>
+          <button
+            type="button"
+            class="seg-btn seg-cat-btn"
+            data-dir-category="UPPER_BODY"
+            aria-pressed="false"
+          >
+            Haut / Tractions
+          </button>
+          <button
+            type="button"
+            class="seg-btn seg-cat-btn"
+            data-dir-category="CORE_TRUNK"
+            aria-pressed="false"
+          >
+            Tronc / Gainage
+          </button>
+          <button
+            type="button"
+            class="seg-btn seg-cat-btn"
+            data-dir-category="POSTERIOR_HIP_ANKLE"
+            aria-pressed="false"
+          >
+            Postérieur / Hanche / Cheville
+          </button>
+          <button
+            type="button"
+            class="seg-btn seg-cat-btn"
+            data-dir-category="VELOCITY"
+            aria-pressed="false"
+          >
+            Vitesse
+          </button>
+          <button
+            type="button"
+            class="seg-btn seg-cat-btn"
+            data-dir-category="PLYOMETRICS"
+            aria-pressed="false"
+          >
+            Pliométrie
+          </button>
+          <button
+            type="button"
+            class="seg-btn seg-cat-btn"
+            data-dir-category="PERSO"
+            aria-pressed="false"
+          >
+            Perso
+          </button>
+        </div>
+
+        <div
+          class="segmented directory-filter-row"
+          role="group"
+          aria-label="Filtrer par équipement ou modalité"
+        >
+          <button
+            type="button"
+            class="seg-btn seg-cat-btn is-active"
+            data-dir-equipment="ALL"
+            aria-pressed="true"
+          >
+            Tous
+          </button>
+          <button
+            type="button"
+            class="seg-btn seg-cat-btn"
+            data-dir-equipment="KBOX"
+            aria-pressed="false"
+          >
+            kBox
+          </button>
+          <button
+            type="button"
+            class="seg-btn seg-cat-btn"
+            data-dir-equipment="BAND"
+            aria-pressed="false"
+          >
+            Élastiques
+          </button>
+          <button
+            type="button"
+            class="seg-btn seg-cat-btn"
+            data-dir-equipment="DUMBBELL"
+            aria-pressed="false"
+          >
+            Haltères
+          </button>
+          <button
+            type="button"
+            class="seg-btn seg-cat-btn"
+            data-dir-equipment="BARBELL"
+            aria-pressed="false"
+          >
+            Barre
+          </button>
+          <button
+            type="button"
+            class="seg-btn seg-cat-btn"
+            data-dir-equipment="KETTLEBELL"
+            aria-pressed="false"
+          >
+            Kettlebell
+          </button>
+          <button
+            type="button"
+            class="seg-btn seg-cat-btn"
+            data-dir-equipment="AB_WHEEL"
+            aria-pressed="false"
+          >
+            Roue abdo
+          </button>
+          <button
+            type="button"
+            class="seg-btn seg-cat-btn"
+            data-dir-equipment="PDC"
+            aria-pressed="false"
+          >
+            PDC
+          </button>
+        </div>
+
+        <label class="only-available-toggle" for="directory-only-available-toggle">
+          <input
+            type="checkbox"
+            id="directory-only-available-toggle"
+            checked
+          />
+          <span>Matériel dispo uniquement</span>
+        </label>
+
+        <section
+          id="directory-builder-panel"
+          class="card directory-builder-panel"
+          hidden
+          aria-labelledby="directory-builder-heading"
+        >
+          <div class="directory-builder-head">
+            <h3 id="directory-builder-heading">Brouillon de séance</h3>
+            <button
+              type="button"
+              id="directory-builder-hide-btn"
+              class="btn btn-ghost btn-sm"
+            >
+              Masquer
+            </button>
+          </div>
+          <div class="field-group directory-builder-title-field">
+            <label for="directory-builder-title-input">Nom de la séance</label>
+            <input
+              type="text"
+              id="directory-builder-title-input"
+              value="Séance Catalogue PPG"
+              maxlength="80"
+            />
+          </div>
+          <ol id="directory-builder-list" class="directory-builder-list"></ol>
+          <div
+            id="directory-builder-summary"
+            class="directory-builder-summary"
+            role="status"
+            aria-live="polite"
+          ></div>
+          <p
+            id="directory-builder-status"
+            class="status-message"
+            role="status"
+            aria-live="polite"
+          ></p>
+          <div class="directory-builder-actions">
+            <button
+              type="button"
+              id="directory-builder-launch-btn"
+              class="btn btn-primary"
+            >
+              ▶ Lancer la séance
+            </button>
+            <button
+              type="button"
+              id="directory-builder-copy-md-btn"
+              class="btn btn-secondary"
+            >
+              📋 Copier Markdown
+            </button>
+            <button
+              type="button"
+              id="directory-builder-clear-btn"
+              class="btn btn-ghost btn-sm"
+            >
+              Vider
+            </button>
+          </div>
+        </section>
+
+        <div id="directory-grid" class="directory-grid"></div>
+      </section>
+    </main>
+
+    <dialog
+      id="exercise-guide-modal"
+      class="guide-modal"
+      closedby="any"
+      aria-labelledby="guide-modal-title"
+    >
+      <div class="guide-modal-inner">
+        <header class="guide-modal-head">
+          <div class="guide-title-wrap">
+            <h2 id="guide-modal-title">Guide Exercice</h2>
+            <span id="guide-tempo-badge" class="guide-tempo-badge"></span>
+          </div>
+          <button
+            type="button"
+            id="guide-close-btn"
+            class="btn btn-ghost btn-sm guide-close-btn"
+            aria-label="Fermer la fiche exercice"
+          >
+            ✕
+          </button>
+        </header>
+
+        <div class="guide-visual-wrap">
+          <div id="guide-svg-stage" class="guide-svg-stage" aria-live="polite"></div>
+          <div class="guide-controls" role="group" aria-label="Contrôles animation biomécanique">
+            <button
+              type="button"
+              id="guide-play-pause-btn"
+              class="btn btn-secondary btn-sm"
+              aria-pressed="false"
+            >
+              ⏸ Pause
+            </button>
+            <button
+              type="button"
+              id="guide-speed-1x-btn"
+              class="seg-btn is-active"
+              aria-pressed="true"
+            >
+              1.0x (Réel)
+            </button>
+            <button
+              type="button"
+              id="guide-speed-05x-btn"
+              class="seg-btn"
+              aria-pressed="false"
+            >
+              0.5x (Ralenti)
+            </button>
+          </div>
+        </div>
+
+        <section class="guide-section">
+          <h3>⚙️ Installation (Setup)</h3>
+          <p id="guide-setup-text" class="guide-setup-text"></p>
+        </section>
+
+        <section class="guide-section">
+          <h3>✅ Comment bien le faire</h3>
+          <ul id="guide-execution-list" class="guide-list"></ul>
+        </section>
+
+        <section class="guide-section guide-section-errors">
+          <h3>⚠️ Erreurs à ne pas faire</h3>
+          <ul id="guide-errors-list" class="guide-list guide-errors-list"></ul>
+        </section>
+
+        <footer class="guide-modal-foot">
+          <a
+            id="guide-youtube-link"
+            class="guide-youtube-link"
+            href="https://www.youtube.com/"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            🔍 Voir une démo vidéo sur YouTube
+          </a>
+        </footer>
+      </div>
+    </dialog>
+
+    <dialog
+      id="free-builder-modal"
+      class="guide-modal"
+      closedby="any"
+      aria-labelledby="free-builder-title"
+    >
+      <div class="guide-modal-inner">
+        <header class="guide-modal-head">
+          <div class="guide-title-wrap">
+            <h2 id="free-builder-title">Constructeur de Séance Libre</h2>
+          </div>
+          <button
+            type="button"
+            id="free-builder-close-btn"
+            class="btn btn-ghost btn-sm guide-close-btn"
+            aria-label="Fermer le constructeur de séance libre"
+          >
+            ✕
+          </button>
+        </header>
+
+        <div class="field-group">
+          <label for="free-session-title">Titre de la séance</label>
+          <input
+            type="text"
+            id="free-session-title"
+            value="Séance Libre PPG / kBox"
+            maxlength="80"
+          />
+        </div>
+
+        <section class="guide-section" aria-label="Catalogue officiel">
+          <h3 id="free-catalog-heading" aria-live="polite">Catalogue (60 exercices)</h3>
+          <search class="free-search-box">
+            <label for="free-catalog-search" class="free-search-label">Rechercher un exercice</label>
+            <input
+              type="search"
+              id="free-catalog-search"
+              name="free_catalog_search"
+              class="free-search-input"
+              placeholder="Ex : traction pronation, pogo, kBox, roue…"
+              autocorrect="off"
+              autocapitalize="none"
+              spellcheck="false"
+              enterkeyhint="search"
+              autocomplete="off"
+            />
+          </search>
+          <div class="segmented" role="group" aria-label="Filtrer par pôle matériel">
+            <button
+              type="button"
+              class="seg-btn is-active"
+              data-free-pole="ALL"
+              aria-pressed="true"
+            >
+              Tous
+            </button>
+            <button
+              type="button"
+              class="seg-btn"
+              data-free-pole="KBOX"
+              aria-pressed="false"
+            >
+              kBox
+            </button>
+            <button
+              type="button"
+              class="seg-btn"
+              data-free-pole="DUMBBELL"
+              aria-pressed="false"
+            >
+              Haltères
+            </button>
+            <button
+              type="button"
+              class="seg-btn"
+              data-free-pole="BAND_CORE"
+              aria-pressed="false"
+            >
+              Élast./Core
+            </button>
+          </div>
+          <div class="free-cat-filters" role="group" aria-label="Filtrer par catégorie biomécanique">
+            <button
+              type="button"
+              class="seg-btn seg-cat-btn is-active"
+              data-free-category="ALL"
+              aria-pressed="true"
+            >
+              Toutes
+            </button>
+            <button
+              type="button"
+              class="seg-btn seg-cat-btn"
+              data-free-category="UPPER_BODY"
+              aria-pressed="false"
+            >
+              Haut / Tractions
+            </button>
+            <button
+              type="button"
+              class="seg-btn seg-cat-btn"
+              data-free-category="CORE_TRUNK"
+              aria-pressed="false"
+            >
+              Tronc / Roue
+            </button>
+            <button
+              type="button"
+              class="seg-btn seg-cat-btn"
+              data-free-category="POSTERIOR_HIP_ANKLE"
+              aria-pressed="false"
+            >
+              Chaîne Post.
+            </button>
+            <button
+              type="button"
+              class="seg-btn seg-cat-btn"
+              data-free-category="VELOCITY"
+              aria-pressed="false"
+            >
+              Vitesse
+            </button>
+            <button
+              type="button"
+              class="seg-btn seg-cat-btn"
+              data-free-category="PLYOMETRICS"
+              aria-pressed="false"
+            >
+              Pliométrie
+            </button>
+          </div>
+          <label class="only-available-toggle" for="free-only-available-toggle">
+            <input
+              type="checkbox"
+              id="free-only-available-toggle"
+              checked
+            />
+            <span>Matériel dispo uniquement</span>
+          </label>
+          <div id="free-catalog-picker" class="free-picker-list"></div>
+        </section>
+
+        <section class="guide-section" aria-label="Exercice hors-catalogue">
+          <h3>Hors-catalogue (CUSTOM)</h3>
+          <div class="custom-exo-grid">
+            <div class="field-group custom-exo-name-field">
+              <label for="custom-exo-name">Nom de l'exercice</label>
+              <input
+                type="text"
+                id="custom-exo-name"
+                placeholder="Ex. Curl Marteau, Tractions, Planche"
+                maxlength="80"
+              />
+            </div>
+
+            <div class="field-group">
+              <label for="custom-exo-pole">Pôle matériel</label>
+              <select id="custom-exo-pole">
+                <option value="CUSTOM_KBOX">kBox (Inertie)</option>
+                <option value="CUSTOM_DUMBBELL" selected>Haltères / Charge (kg)</option>
+                <option value="CUSTOM_BAND_CORE">Élastique / PDC / Gainage</option>
+              </select>
+            </div>
+
+            <div class="field-group">
+              <label for="custom-exo-load">Charge</label>
+              <select id="custom-exo-load"></select>
+            </div>
+
+            <div class="field-group">
+              <label for="custom-exo-sets">Séries</label>
+              <input
+                type="number"
+                id="custom-exo-sets"
+                min="1"
+                max="10"
+                value="3"
+              />
+            </div>
+
+            <div class="field-group">
+              <label for="custom-exo-reps">Reps / Durée</label>
+              <input
+                type="number"
+                id="custom-exo-reps"
+                min="1"
+                max="300"
+                value="8"
+              />
+            </div>
+
+            <label class="custom-exo-timed-check" for="custom-exo-timed">
+              <input type="checkbox" id="custom-exo-timed" />
+              <span>Temps (sec)</span>
+            </label>
+
+            <button
+              type="button"
+              id="custom-exo-add-btn"
+              class="btn btn-secondary btn-sm custom-exo-add-btn"
+            >
+              + Ajouter
+            </button>
+          </div>
+        </section>
+
+        <section class="guide-section" aria-label="Sélection en cours">
+          <h3>Sélection en cours</h3>
+          <ul id="free-selected-list" class="free-selected-list"></ul>
+          <p
+            id="free-builder-status"
+            class="status-message"
+            role="status"
+            aria-live="polite"
+          ></p>
+          <button
+            type="button"
+            id="free-launch-btn"
+            class="btn btn-primary btn-block"
+          >
+            🚀 Lancer la séance (Étape 2)
+          </button>
+        </section>
+      </div>
+    </dialog>
+
+    <dialog
+      id="md-import-modal"
+      class="guide-modal"
+      closedby="any"
+      aria-labelledby="md-import-title"
+    >
+      <div class="guide-modal-inner">
+        <header class="guide-modal-head">
+          <div class="guide-title-wrap">
+            <h2 id="md-import-title">Importer une Séance Markdown</h2>
+          </div>
+          <button
+            type="button"
+            id="md-import-close-btn"
+            class="btn btn-ghost btn-sm guide-close-btn"
+            aria-label="Fermer l'import Markdown"
+          >
+            ✕
+          </button>
+        </header>
+
+        <div class="field-group">
+          <label for="md-import-input">Séance Markdown / texte libre</label>
+          <textarea
+            id="md-import-input"
+            class="md-import-textarea"
+            rows="8"
+            placeholder="Collez une séance générée par Gemini ou utilisez le format rapide :&#10;KBOX_SQUAT_BELT | 0.050 | 4x8&#10;Curl Marteau | 10kg | 3x12&#10;- Planche | 0 | 3x60s"
+          ></textarea>
+          <small class="field-hint">Syntaxe offline : <code>ID_OU_NOM | Charge | SériesxReps</code> (ex. <code>KBOX_SQUAT_BELT | 0.050 | 4x8</code> ou <code>Tractions | 0 | 4x10</code>).</small>
+        </div>
+
+        <p
+          id="md-import-status"
+          class="status-message"
+          role="status"
+          aria-live="polite"
+        ></p>
+
+        <div class="md-import-actions">
+          <button
+            type="button"
+            id="md-import-gemini-btn"
+            class="btn btn-primary"
+          >
+            ✨ Convertir via Gemini
+          </button>
+          <button
+            type="button"
+            id="md-import-offline-btn"
+            class="btn btn-secondary"
+          >
+            ⚡ Parseur Rapide Offline
+          </button>
+        </div>
+      </div>
+    </dialog>
+    <script defer src="../../../shared/gemini-help-widget.js"></script>
+    <script defer src="./gemini-help-widget-init.js"></script>
+  </body>
+</html>

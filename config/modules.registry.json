@@ -1,0 +1,146 @@
+{
+  "schemaVersion": 1,
+  "tabs": [
+    { "id": "readiness", "label": "Readiness", "icon": "🩺", "description": "Couche 1 — Évaluation matinale SNA / SNC / Tendon" },
+    { "id": "seances", "label": "Séances", "icon": "⚡", "description": "Couche 2 — Force, Respiration, Récupération, Mental" },
+    { "id": "pilotage", "label": "Pilotage", "icon": "🧭", "description": "Couche 3 — Télémétrie & Planification" }
+  ],
+  "modules": [
+    {
+      "id": "cmj",
+      "tab": "readiness",
+      "name": "CMJ Lab",
+      "shortLabel": "CMJ",
+      "icon": "🦘",
+      "axis": "snc",
+      "entry": "./modules/readiness/cmj/index.html",
+      "enabled": true,
+      "wave": "Vague 1",
+      "description": "Contre-mouvement vertical — hauteur de saut, temps de vol et suivi neuromusculaire."
+    },
+    {
+      "id": "handgrip",
+      "tab": "readiness",
+      "name": "Handgrip",
+      "shortLabel": "Handgrip",
+      "icon": "✊",
+      "axis": "snc",
+      "entry": "./modules/readiness/handgrip/index.html",
+      "enabled": true,
+      "wave": "Vague 1",
+      "description": "Force de préhension bilatérale G/D et dérive SNC."
+    },
+    {
+      "id": "neuro-readiness",
+      "tab": "readiness",
+      "name": "NeuroReadiness 90s",
+      "shortLabel": "Neuro 90s",
+      "icon": "🧠",
+      "axis": "snc",
+      "entry": "./modules/readiness/neuro-readiness/index.html",
+      "enabled": true,
+      "wave": "Vague 1",
+      "description": "Tests PVT-B & Stroop (90 s) avec Z-score de vigilance SNC."
+    },
+    {
+      "id": "wblt-ankle",
+      "tab": "readiness",
+      "name": "WBLT Cheville",
+      "shortLabel": "WBLT",
+      "icon": "🦶",
+      "axis": "tendon",
+      "entry": "./modules/readiness/wblt-ankle/index.html",
+      "enabled": true,
+      "wave": "Vague 1",
+      "description": "Dorsiflexion WBLT G/D, asymétrie et raideur matinale du tendon d'Achille."
+    },
+    {
+      "id": "webstrength",
+      "tab": "seances",
+      "name": "WebStrength",
+      "shortLabel": "Strength",
+      "icon": "🏋️",
+      "entry": "./modules/seances/webstrength/index.html",
+      "enabled": true,
+      "wave": "Lot 2",
+      "description": "Force lourde, flywheel kBox, suivi de charge et synchronisation Intervals.icu."
+    },
+    {
+      "id": "webbreath",
+      "tab": "seances",
+      "name": "WebBreath",
+      "shortLabel": "Breath",
+      "icon": "🫁",
+      "entry": "./modules/seances/webbreath/index.html",
+      "enabled": true,
+      "wave": "Lot 2",
+      "description": "Entraînement respiratoire RMT / K5 et protocoles ventilatoires."
+    },
+    {
+      "id": "webrecovery",
+      "tab": "seances",
+      "name": "WebRecovery",
+      "shortLabel": "Recovery",
+      "icon": "🧊",
+      "entry": "./modules/seances/webrecovery/index.html",
+      "enabled": true,
+      "wave": "Lot 2",
+      "description": "Récupération autonome, CWI, KAATSU et gestion des verrous d'interférence."
+    },
+    {
+      "id": "webmental",
+      "tab": "seances",
+      "name": "WebMental",
+      "shortLabel": "Mental",
+      "icon": "🎯",
+      "entry": "./modules/seances/webmental/index.html",
+      "enabled": true,
+      "wave": "Lot 2",
+      "description": "Préparation mentale, routines attentionnelles et régulation émotionnelle."
+    },
+    {
+      "id": "tabatapro",
+      "tab": "seances",
+      "name": "TabataPro",
+      "shortLabel": "Tabata",
+      "icon": "⏱️",
+      "entry": "./modules/seances/tabatapro/index.html",
+      "enabled": true,
+      "wave": "Lot 2",
+      "description": "Chronomètre fractionné haute précision avec signaux sonores."
+    },
+    {
+      "id": "reset-t6t7",
+      "tab": "seances",
+      "name": "Reset T6-T7",
+      "shortLabel": "T6-T7",
+      "icon": "🦴",
+      "entry": "./modules/seances/reset-t6t7/index.html",
+      "enabled": true,
+      "wave": "Lot 2",
+      "description": "Protocole de mobilité thoracique T6-T7 et décompression rachidienne."
+    },
+    {
+      "id": "physio-telemetry",
+      "tab": "pilotage",
+      "name": "PhysioPulse Telemetry",
+      "shortLabel": "Telemetry",
+      "icon": "📈",
+      "entry": "./modules/pilotage/physio-telemetry/index.html",
+      "enabled": true,
+      "wave": "Lot 3",
+      "description": "Analyse 1 Hz TymeWear (ECG), SV1/SV2, DFA a1 et dérives."
+    },
+    {
+      "id": "webplanner",
+      "tab": "pilotage",
+      "name": "WebPlanner",
+      "shortLabel": "Planner",
+      "icon": "🗓️",
+      "entry": "./modules/pilotage/webplanner/index.html",
+      "enabled": true,
+      "wave": "Lot 3",
+      "description": "Architecture de quinzaine, priorités et orchestration multi-modules."
+    }
+  ]
+}

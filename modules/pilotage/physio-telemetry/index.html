@@ -1,0 +1,549 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <script>
+  try {
+    document.querySelector('meta[name="color-scheme"]').content = localStorage.getItem("color-scheme") ?? "light dark";
+  } catch {}
+  </script>
+  <meta name="theme-color" content="#0f172a">
+  <meta name="description" content="PhysioPulse Telemetry - PWA mobile-first : Intervals.icu, maths essentielles 1 Hz et synthese Gemini.">
+  <title>PhysioPulse Telemetry</title>
+  <link rel="icon" type="image/svg+xml" href="./icon.svg">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <a class="skip-link" href="#main-content">Aller au contenu principal</a>
+
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <img src="./icon.svg" alt="" class="brand-icon" width="32" height="32">
+        <div class="brand-text">
+          <span class="brand-title">PhysioPulse</span>
+          <span class="brand-sub">Telemetry 1 Hz &bull; Mobile-First</span>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <div class="vault-indicators" aria-label="Etat du coffre-fort">
+          <button type="button" id="vault-badge-intervals" class="status-pill status-pill-btn is-missing" title="Ouvrir le coffre-fort">
+            <span class="status-dot" aria-hidden="true"></span>
+            <span id="vault-badge-intervals-text">Intervals</span>
+          </button>
+          <button type="button" id="vault-badge-gemini" class="status-pill status-pill-btn is-missing" title="Ouvrir le coffre-fort">
+            <span class="status-dot" aria-hidden="true"></span>
+            <span id="vault-badge-gemini-text">Gemini</span>
+          </button>
+        </div>
+
+        <span id="network-status" class="status-pill" role="status" aria-live="polite">
+          <span class="status-dot" aria-hidden="true"></span>
+          <span id="network-status-text">En ligne</span>
+        </span>
+
+        <button type="button" id="btn-vault-toggle" class="icon-btn" aria-expanded="false" aria-controls="vault-drawer" title="Coffre-fort et parametres">
+          <span aria-hidden="true">&#9881;&#65039;</span>
+          <span class="sr-only">Ouvrir le coffre-fort</span>
+        </button>
+
+        <button type="button" id="theme-toggle" class="theme-toggle" title="Basculer le theme clair/sombre">
+          <span class="when-light" aria-hidden="true">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+          </span>
+          <span class="when-dark" aria-hidden="true">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
+          </span>
+          <span class="sr-only when-light">Passer en theme sombre</span>
+          <span class="sr-only when-dark">Passer en theme clair</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main id="main-content" class="app-shell">
+    <section id="vault-drawer" class="card vault-drawer" aria-labelledby="vault-heading" hidden>
+      <div class="vault-header">
+        <div>
+          <h2 id="vault-heading" class="part-title">Coffre-Fort Local</h2>
+          <p class="vault-subtitle">Stockage local navigateur (<code>GLOBAL_ATHLETE_VAULT_V1</code>). Synchronisation auto des modeles Gemini a l'ouverture.</p>
+        </div>
+        <button type="button" id="btn-vault-close" class="btn btn-outline btn-xs" aria-label="Fermer">Fermer</button>
+      </div>
+
+      <div id="vault-alert" class="alert-banner" role="alert" hidden></div>
+
+      <form id="vault-form" class="vault-grid" autocomplete="off">
+        <label class="field">
+          <span class="field-label">INTERVALS_ATHLETE_ID</span>
+          <input type="text" id="vault-intervals-id" name="INTERVALS_ATHLETE_ID" placeholder="ex: i12345 ou 0" autocomplete="off" spellcheck="false">
+        </label>
+
+        <div class="field">
+          <label for="vault-intervals-key" class="field-label">INTERVALS_API_KEY</label>
+          <div class="secret-input-row">
+            <input type="password" id="vault-intervals-key" name="INTERVALS_API_KEY" placeholder="Cle API Intervals.icu" autocomplete="off" spellcheck="false">
+            <button type="button" class="btn btn-outline btn-xs toggle-secret-btn" data-target="vault-intervals-key" aria-pressed="false">Afficher</button>
+          </div>
+        </div>
+
+        <div class="field">
+          <label for="vault-gemini-key" class="field-label">GEMINI_API_KEY</label>
+          <div class="secret-input-row">
+            <input type="password" id="vault-gemini-key" name="GEMINI_API_KEY" placeholder="Cle API Google Gemini" autocomplete="off" spellcheck="false">
+            <button type="button" class="btn btn-outline btn-xs toggle-secret-btn" data-target="vault-gemini-key" aria-pressed="false">Afficher</button>
+          </div>
+        </div>
+
+        <div class="field">
+          <label for="vault-llm-model" class="field-label">LLM_MODEL (auto-adapte au demarrage)</label>
+          <div class="secret-input-row">
+            <select id="vault-llm-model" name="LLM_MODEL">
+              <option value="gemini-4-hydrogen" selected>gemini-4-hydrogen (Prioritaire)</option>
+              <option value="gemini-3.8-flash">gemini-3.8-flash</option>
+              <option value="gemini-3.5-flash">gemini-3.5-flash</option>
+              <option value="gemini-flash-latest">gemini-flash-latest</option>
+            </select>
+            <button type="button" id="refresh-models-btn" class="btn btn-outline btn-xs" title="Actualiser la liste des modeles Gemini" aria-label="Actualiser les modeles Gemini">&#8635;</button>
+          </div>
+        </div>
+
+        <label class="field">
+          <span class="field-label">CP (Watts)</span>
+          <input type="number" id="vault-cp" name="CP" value="400" min="100" max="750" step="5">
+        </label>
+
+        <label class="field">
+          <span class="field-label">W' (Joules)</span>
+          <input type="number" id="vault-w-prime" name="W_PRIME" value="25000" min="5000" max="55000" step="500">
+        </label>
+
+        <label class="field">
+          <span class="field-label">Proxy Intervals.icu (optionnel, vide = direct)</span>
+          <input type="url" id="debrief-proxy-url" name="INTERVALS_PROXY_URL" placeholder="https://mon-proxy.workers.dev" autocomplete="off" spellcheck="false">
+        </label>
+
+        <div class="auto-analyze-row">
+          <input type="checkbox" id="auto-analyze-startup" class="auto-analyze-check">
+          <label for="auto-analyze-startup" class="auto-analyze-label">&#9889; Lancer l'analyse 1-Click automatiquement a l'ouverture</label>
+        </div>
+
+        <div class="vault-actions">
+          <button type="submit" id="btn-vault-save" class="btn btn-primary btn-sm">Enregistrer</button>
+          <button type="button" id="btn-vault-export" class="btn btn-secondary btn-sm">Exporter JSON</button>
+          <button type="button" id="btn-vault-import" class="btn btn-outline btn-sm">Importer JSON</button>
+          <input type="file" id="vault-import-file" accept=".json,application/json" hidden>
+        </div>
+      </form>
+
+      <div class="vault-offline-csv">
+        <span class="field-label">Import CSV 1 Hz local (hors-ligne)</span>
+        <div class="file-row">
+          <input type="file" id="local-csv-file" accept=".csv,text/csv">
+          <button type="button" id="btn-analyze-csv" class="btn btn-outline btn-sm" disabled>Analyser CSV</button>
+        </div>
+      </div>
+    </section>
+
+    <section class="quick-actions card" aria-label="Analyse 1-Click">
+      <div class="oneclick-row">
+        <button type="button" id="btn-analyze-1click" class="btn btn-primary btn-hero">
+          <span aria-hidden="true">&#9889;</span>
+          <span>Analyser ma journee (1-Click)</span>
+        </button>
+
+        <button type="button" id="btn-open-debrief" class="btn btn-secondary btn-debrief-launch">
+          <span aria-hidden="true">&#127908;</span>
+          <span>Debrief Post-Sortie</span>
+        </button>
+
+        <button type="button" id="btn-export-gemini-toggle" class="btn btn-outline btn-export-gemini" aria-expanded="false" aria-controls="export-gemini-panel">
+          <span aria-hidden="true">&#128229;</span>
+          <span>Export Gemini</span>
+        </button>
+
+        <label class="field date-field">
+          <span class="field-label">Date (vide = derniere)</span>
+          <input type="date" id="input-target-date" name="date" autocomplete="off">
+        </label>
+      </div>
+
+      <div id="export-gemini-panel" class="export-gemini-panel" hidden>
+        <div class="export-gemini-actions">
+          <button type="button" id="btn-export-gemini-md" class="btn btn-primary btn-sm">Pack Gemini (.md)</button>
+          <button type="button" id="btn-export-gemini-csv" class="btn btn-secondary btn-sm">Streams 1 Hz (.csv)</button>
+          <button type="button" id="btn-export-gemini-copy" class="btn btn-outline btn-sm">Copier (.md)</button>
+        </div>
+        <p id="export-gemini-status" class="export-gemini-status" role="status" aria-live="polite" hidden></p>
+      </div>
+
+      <ol id="pipeline-progress" class="pipeline-steps" aria-label="Progression" hidden>
+        <li id="step-1" class="pipeline-step" data-state="pending">
+          <span class="step-dot" aria-hidden="true">1</span>
+          <span class="step-label">Intervals.icu</span>
+        </li>
+        <li id="step-2" class="pipeline-step" data-state="pending">
+          <span class="step-dot" aria-hidden="true">2</span>
+          <span class="step-label">Maths 1 Hz</span>
+        </li>
+        <li id="step-3" class="pipeline-step" data-state="pending">
+          <span class="step-dot" aria-hidden="true">3</span>
+          <span class="step-label">Synthese Gemini</span>
+        </li>
+      </ol>
+
+      <div id="status-alert" class="alert-banner" role="alert" hidden></div>
+    </section>
+
+        <section id="debrief-section" class="card debrief-section" aria-labelledby="debrief-heading" hidden>
+      <div class="debrief-header">
+        <div>
+          <h2 id="debrief-heading" class="part-title">Debrief Post-Sortie</h2>
+          <p class="debrief-subtitle">Fast-Track RAS (5 s) &bull; Vocal Auto-Commit &bull; Exception-Only</p>
+        </div>
+        <div class="debrief-header-actions">
+          <button type="button" id="btn-debrief-export-jsonl" class="btn btn-outline btn-xs" title="Exporter l'archive IndexedDB en JSONL">Export .jsonl</button>
+          <button type="button" id="btn-debrief-close" class="btn btn-outline btn-xs">Fermer</button>
+        </div>
+      </div>
+
+      <div id="debrief-pending-bar" class="debrief-pending-bar" hidden>
+        <span id="debrief-pending-count"></span>
+        <button type="button" id="btn-debrief-sync-pending" class="btn btn-secondary btn-xs">Synchroniser en attente</button>
+      </div>
+
+      <div id="debrief-alert" class="alert-banner" role="alert" hidden></div>
+
+      <div class="debrief-activity-box">
+        <select id="debrief-activity-select" class="debrief-select" aria-label="Choisir la seance cible" hidden></select>
+        <div id="debrief-activity-summary" class="debrief-activity-summary"></div>
+      </div>
+
+      <div id="debrief-capture-view" class="debrief-step">
+        <div id="debrief-fast-panel" class="debrief-fast-panel">
+          <div class="debrief-fast-row">
+            <span class="debrief-fast-label">RPE</span>
+            <div id="debrief-fast-rpe" class="debrief-chips-row"></div>
+          </div>
+          <div class="debrief-fast-row">
+            <span class="debrief-fast-label">Feel</span>
+            <div id="debrief-fast-feel" class="debrief-chips-row"></div>
+          </div>
+          <button type="button" id="btn-debrief-fast-ras" class="btn btn-secondary debrief-touch-btn">
+            <span aria-hidden="true">&#10003;</span>
+            <span>RAS &mdash; Enregistrer (5 s, 0 IA)</span>
+          </button>
+        </div>
+
+        <div class="debrief-divider"><span>ou vocal libre (auto-enregistre)</span></div>
+
+        <div class="debrief-rec-panel">
+          <p class="debrief-vocal-hint">Pense-bete : <strong>RPE</strong> &middot; <strong>Chaleur</strong> &middot; <strong>Glucides</strong> &middot; <strong>Douleur</strong></p>
+          <button type="button" id="btn-debrief-rec" class="btn btn-primary debrief-rec-btn">
+            <span aria-hidden="true">&#127908;</span>
+            <span>Enregistrer le vocal</span>
+          </button>
+          <div class="debrief-rec-meta">
+            <span id="debrief-rec-timer" class="debrief-timer">00:00 / 03:00</span>
+            <span id="debrief-audio-status" class="debrief-audio-status">Pret (15-30 s suffisent)</span>
+          </div>
+        </div>
+
+        <label class="field">
+          <span class="field-label">Texte libre / dictee Gboard (optionnel)</span>
+          <textarea id="debrief-free-text" class="debrief-textarea" rows="2" placeholder="Ex: 3h tempo, 80 g/h, digestion RAS, petite tension cotes basses gauche..."></textarea>
+        </label>
+
+        <div class="debrief-step1-actions">
+          <button type="button" id="btn-debrief-analyze" class="btn btn-primary debrief-touch-btn">
+            <span aria-hidden="true">&#9889;</span>
+            <span>Envoyer (Auto-Commit)</span>
+          </button>
+          <button type="button" id="btn-debrief-save-pending" class="btn btn-outline debrief-touch-btn">Mettre en attente (.fit)</button>
+        </div>
+      </div>
+
+      <div id="debrief-result-view" class="debrief-step" hidden>
+        <div id="debrief-commit-banner" class="debrief-commit-banner is-ok">
+          <div class="debrief-commit-top">
+            <strong id="debrief-commit-title">Enregistre sur Intervals.icu</strong>
+            <div class="debrief-commit-actions">
+              <button type="button" id="btn-debrief-toggle-edit" class="btn btn-outline btn-xs">Corriger</button>
+              <button type="button" id="btn-debrief-new" class="btn btn-outline btn-xs">Nouveau</button>
+            </div>
+          </div>
+          <p id="debrief-commit-summary" class="debrief-commit-summary"></p>
+        </div>
+
+        <button type="button" id="btn-debrief-copy-block" class="btn btn-secondary debrief-touch-btn" hidden>Copier le bloc description</button>
+
+        <div id="debrief-exceptions-box" class="debrief-questions-list" hidden></div>
+
+        <div id="debrief-edit-drawer" class="debrief-edit-drawer" hidden>
+          <label class="field">
+            <span class="field-label">Resume / transcription (editable)</span>
+            <textarea id="debrief-transcript-edit" class="debrief-textarea" rows="3"></textarea>
+          </label>
+
+          <div class="debrief-block">
+            <h3 class="debrief-block-title">Champs fixes (re-cliquer pour vider)</h3>
+            <div id="debrief-fixed-fields" class="debrief-fixed-grid"></div>
+          </div>
+
+          <div class="debrief-block">
+            <h3 class="debrief-block-title">Tags controles</h3>
+            <div id="debrief-tags-grid" class="debrief-chips-row"></div>
+          </div>
+
+          <label class="debrief-toggle-row">
+            <input type="checkbox" id="debrief-include-custom-fields" checked>
+            <span>Inclure Custom Activity Fields (fallback auto si HTTP 400)</span>
+          </label>
+
+          <button type="button" id="btn-debrief-save-corrections" class="btn btn-primary debrief-touch-btn">Enregistrer les corrections</button>
+        </div>
+      </div>
+    </section>
+
+    <nav id="session-tabs-bar" class="session-tabs" aria-label="Seances du jour" hidden>
+      <div id="session-tabs-list" class="tabs-scroller" role="tablist"></div>
+    </nav>
+
+    <section id="empty-state" class="card empty-state">
+      <h1>Analyse Physiologique 1-Click</h1>
+      <p>Verifiez vos cles via <strong>&#9881;&#65039;</strong> puis cliquez sur <strong>&#9889; Analyser ma journee</strong> pour calculer les maths essentielles (moyennes, intervalles, derives, seuils) et obtenir le verdict Gemini.</p>
+    </section>
+
+    <div id="report-root" hidden>
+      <section class="report-part" aria-labelledby="part1-heading">
+        <div class="section-header">
+          <h1 id="part1-heading" class="part-title">Bilan de la Journee</h1>
+          <span id="report-meta-badge" class="meta-badge"></span>
+        </div>
+
+        <article id="day-consolidated-card" class="card consolidated-card" hidden>
+          <div class="card-head">
+            <h2>Journee Consolidee</h2>
+            <span id="day-sessions-count" class="badge badge-info"></span>
+          </div>
+          <div id="day-consolidated-metrics" class="consolidated-grid"></div>
+          <p id="day-consolidated-evolution" class="evolution-strip" hidden></p>
+        </article>
+
+        <article id="executive-verdict" class="verdict-banner" aria-live="polite">
+          <div class="verdict-top">
+            <span id="verdict-badge" class="badge">VERDICT</span>
+            <h2 id="verdict-title" class="verdict-title"></h2>
+          </div>
+
+          <div id="gemini-error-box" class="alert-banner is-error" hidden></div>
+          <p id="verdict-summary" class="verdict-summary"></p>
+
+          <div class="dual-cards verdict-dual">
+            <div class="sub-panel">
+              <h3><span aria-hidden="true">&#9989;</span> Points Forts</h3>
+              <ul id="strengths-list" class="bullet-list"></ul>
+            </div>
+            <div class="sub-panel">
+              <h3><span aria-hidden="true">&#9888;&#65039;</span> Points de Rupture</h3>
+              <ul id="breaking-points-list" class="bullet-list"></ul>
+            </div>
+          </div>
+
+          <div class="sub-panel verdict-priorities">
+            <h3>Axes Prioritaires (24&ndash;48 h)</h3>
+            <ol id="priorities-list" class="priorities-list"></ol>
+          </div>
+
+          <div id="verdict-tech-notes" class="verdict-tech-notes" hidden></div>
+        </article>
+
+        <article id="wellness-banner" class="card wellness-card" aria-labelledby="wellness-heading" hidden>
+          <div class="card-head">
+            <h2 id="wellness-heading">Wellness Matinal</h2>
+            <span id="wellness-date-badge" class="meta-badge"></span>
+          </div>
+          <div id="wellness-grid" class="wellness-grid"></div>
+        </article>
+
+        <div id="kpi-grid" class="kpi-grid" aria-label="Indicateurs cles"></div>
+      </section>
+
+      <section class="accordion card" id="tech-accordion" aria-labelledby="tech-heading">
+        <div class="accordion-toolbar">
+          <h2 id="tech-heading" class="part-title">Maths Essentielles de Seance</h2>
+          <button type="button" id="toggle-all-btn" class="btn btn-outline btn-xs" aria-expanded="false">
+            <span class="expand">Tout deplier</span>
+            <span class="collapse">Tout replier</span>
+          </button>
+        </div>
+
+        <details id="sec-intervals">
+          <summary><span class="summary-title">1. Intervalles de Travail &amp; Derives (1 &rarr; N / Debut-Fin)</span></summary>
+          <div class="details-body">
+            <div id="triptych-container" class="triptych-grid"></div>
+
+            <div class="table-controls">
+              <button type="button" class="btn btn-outline btn-xs toggle-wide-btn" data-target="wrapper-drift-table" aria-pressed="false">Vue tableau large</button>
+            </div>
+            <div id="wrapper-drift-table" tabindex="0" role="region" aria-labelledby="drift-table-caption" class="table-wrapper">
+              <table id="table-drift">
+                <caption id="drift-table-caption">Derive intra-serie (1 &rarr; N)</caption>
+                <thead></thead>
+                <tbody></tbody>
+              </table>
+            </div>
+
+            <div class="table-controls">
+              <button type="button" class="btn btn-outline btn-xs toggle-wide-btn" data-target="wrapper-work-table" aria-pressed="false">Vue tableau large</button>
+            </div>
+            <div id="wrapper-work-table" tabindex="0" role="region" aria-labelledby="work-table-caption" class="table-wrapper">
+              <table id="table-work">
+                <caption id="work-table-caption">Intervalles de travail essentiels (Puissance, FC, EF, Ventilation, DFA &alpha;1, Tcore)</caption>
+                <thead></thead>
+                <tbody></tbody>
+              </table>
+            </div>
+          </div>
+        </details>
+
+        <details id="sec-thresholds">
+          <summary><span class="summary-title">2. Seuils SV1 / SV2 (Normothermie vs Hyperthermie)</span></summary>
+          <div class="details-body">
+            <div id="thresholds-container" class="thresholds-grid"></div>
+          </div>
+        </details>
+
+        <details id="sec-anomalies">
+          <summary><span class="summary-title">3. Incidents, Auto-Pauses &amp; Tachypnee</span></summary>
+          <div class="details-body">
+            <div id="anomalies-container" class="cascade-timeline"></div>
+          </div>
+        </details>
+      </section>
+
+      <section id="chat-section" class="card chat-section" aria-labelledby="chat-heading">
+        <div class="chat-header">
+          <h2 id="chat-heading" class="part-title">Chat Gemini (Suivi de la Journee)</h2>
+          <p class="chat-subtitle">Suggestions calibrees sur les chiffres reels de la seance.</p>
+        </div>
+
+        <div id="quick-chips" class="quick-chips" role="group" aria-label="Suggestions de suivi"></div>
+
+        <div id="chat-messages" class="chat-messages" role="log" aria-live="polite" aria-relevant="additions"></div>
+
+        <form id="chat-form" class="chat-form">
+          <label for="chat-input" class="sr-only">Posez une question a Gemini</label>
+          <input type="text" id="chat-input" placeholder="Question sur la derive, SV1/SV2, demain, nutrition..." autocomplete="off" required>
+          <button type="submit" id="chat-submit" class="btn btn-primary">Envoyer</button>
+        </form>
+      </section>
+    </div>
+  </main>
+
+  <button type="button" id="fab-ask" class="fab-ask" hidden aria-label="Aller au chat Gemini">
+    <span aria-hidden="true">&#128172;</span>
+    <span>Question</span>
+  </button>
+
+  <script type="module" src="./app.js"></script>
+  <script type="module" src="./debrief-ui.js"></script>
+  <script type="module" src="./export-day-gemini.js"></script>
+  <script defer src="../../../shared/gemini-help-widget.js"></script>
+  <script>
+    (function () {
+      function initHelpWidget() {
+        if (!window.GeminiHelpWidget) return;
+        window.GeminiHelpWidget.init({
+          appName: "PhysioPulse Telemetry",
+          appSubtitle: "Analyse 1 Hz · Intervals.icu & Synthèse Gemini",
+          mode: "client",
+          manual: {
+            summary: "PWA d'analyse physiologique 1 Hz reliant Intervals.icu, un moteur mathématique local (dérives, SV1/SV2, DFA α1, Tcore) et Google Gemini.",
+            sections: [
+              {
+                icon: "⚙️",
+                title: "Démarrage & Coffre-Fort",
+                items: [
+                  "Ouvrir ⚙️ pour renseigner INTERVALS_ATHLETE_ID, INTERVALS_API_KEY, GEMINI_API_KEY, CP (W) et W' (J).",
+                  "Sauvegarde locale dans GLOBAL_ATHLETE_VAULT_V1 avec Export/Import JSON et sélection auto de LLM_MODEL.",
+                  "Importer un fichier CSV 1 Hz local dans le coffre-fort pour analyser une séance hors-ligne."
+                ]
+              },
+              {
+                icon: "⚡",
+                title: "Analyse 1-Click & Rapport",
+                items: [
+                  "Laisser la date vide (dernière séance) ou choisir une date, puis cliquer sur ⚡ Analyser ma journée.",
+                  "Onglets multi-séances et carte Journée Consolidée quand plusieurs activités sont présentes.",
+                  "Verdict Exécutif : Points Forts, Points de Rupture, Axes Prioritaires (24–48 h) et Wellness Matinal."
+                ]
+              },
+              {
+                icon: "📐",
+                title: "Maths Essentielles & Chats",
+                items: [
+                  "Accordéon 3 volets : Intervalles & Dérives (1 → N, EF, VE, DFA α1, Tcore), Seuils SV1/SV2 (Normo vs Hyperthermie), Anomalies.",
+                  "Le chat #chat-section reste dédié au suivi chiffré de la séance ; le widget ? Aide / ✨ Gemini offre le manuel et l'aide globale."
+                ]
+              }
+            ],
+            quickQuestions: [
+              "Comment configurer le coffre-fort et analyser hors-ligne ?",
+              "Comment lire les dérives intra-série 1 → N et SV1/SV2 ?",
+              "Quelle différence entre le chat de séance et l'assistant ? Aide ?"
+            ]
+          },
+          quickActions: [
+            "Résume le bilan actuel et les points de rupture",
+            "Explique la dérive cardiaque / ventilatoire sur cette séance",
+            "Que vérifier avant la prochaine séance d'intensité ?"
+          ],
+          systemPrompt: "Tu es l'assistant technique et physiologique de PhysioPulse Telemetry. Aide l'utilisateur à utiliser l'interface (Coffre-fort GLOBAL_ATHLETE_VAULT_V1, Analyse 1-Click, import CSV 1 Hz, tableaux de dérives 1->N, seuils SV1/SV2, DFA alpha1, Tcore, chat de séance #chat-section) et à interpréter les métriques visibles avec rigueur.",
+          getContext: function () {
+            var lines = [];
+            var textOf = function (id) {
+              var el = document.getElementById(id);
+              return el ? el.textContent.replace(/\s+/g, " ").trim() : "";
+            };
+            var dateInput = document.getElementById("input-target-date");
+            if (dateInput && dateInput.value) lines.push("Date cible: " + dateInput.value);
+            try {
+              var rawVault = localStorage.getItem("GLOBAL_ATHLETE_VAULT_V1");
+              if (rawVault) {
+                var v = JSON.parse(rawVault);
+                if (v.CP) lines.push("CP: " + v.CP + " W");
+                if (v.W_PRIME) lines.push("W': " + v.W_PRIME + " J");
+                if (v.LLM_MODEL) lines.push("LLM_MODEL: " + v.LLM_MODEL);
+              }
+            } catch (_e) {}
+            var reportRoot = document.getElementById("report-root");
+            if (reportRoot && !reportRoot.hidden) {
+              if (textOf("report-meta-badge")) lines.push("Séance: " + textOf("report-meta-badge"));
+              if (textOf("verdict-badge") || textOf("verdict-title")) {
+                lines.push("Verdict: " + textOf("verdict-badge") + " - " + textOf("verdict-title"));
+              }
+              if (textOf("verdict-summary")) lines.push("Synthèse: " + textOf("verdict-summary"));
+              if (textOf("kpi-grid")) lines.push("KPI: " + textOf("kpi-grid").slice(0, 500));
+              if (textOf("wellness-grid")) lines.push("Wellness: " + textOf("wellness-grid").slice(0, 300));
+            } else {
+              lines.push("État: Aucun rapport affiché actuellement.");
+            }
+            return lines.join("\n");
+          }
+        });
+      }
+      if (document.readyState === "loading") {
+        document.addEventListener("DOMContentLoaded", initHelpWidget, { once: true });
+      } else if (window.GeminiHelpWidget) {
+        initHelpWidget();
+      } else {
+        window.addEventListener("load", initHelpWidget, { once: true });
+      }
+    })();
+  </script>
+</body>
+</html>

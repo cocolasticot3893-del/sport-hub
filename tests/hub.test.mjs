@@ -1,0 +1,496 @@
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+import {
+  HUB_CHANNEL_NAME,
+  HUB_EVENTS,
+  createBridgeMessage,
+  isHubBridgeMessage,
+  createHubBridge,
+} from "../shared/hubBridge.js";
+import {
+  ECOSYSTEM_LEDGER_KEY,
+  readEcosystemLedger,
+  updateReadinessFlags,
+} from "../shared/ecosystemLedger.js";
+import { VAULT_KEY } from "../shared/vault.js";
+import {
+  MIGRATION_SCHEMA_VERSION,
+  exportMigrationBackupJson,
+  importMigrationBackup,
+} from "../shared/migration.js";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const HUB_ROOT = path.resolve(__dirname, "..");
+
+function readUtf8(relPath) {
+  return fs.readFileSync(path.join(HUB_ROOT, relPath), "utf8");
+}
+
+function existsRel(relPath) {
+  const clean = relPath.replace(/^\.\//, "");
+  return fs.existsSync(path.join(HUB_ROOT, clean));
+}
+
+describe("manifest.json — PWA installable", () => {
+  it("est un JSON valide avec display=standalone et icônes présentes", () => {
+    const manifest = JSON.parse(readUtf8("manifest.json"));
+    assert.equal(manifest.display, "standalone");
+    assert.ok(typeof manifest.name === "string" && manifest.name.length > 0);
+    assert.ok(typeof manifest.short_name === "string" && manifest.short_name.length > 0);
+    assert.ok(existsRel(manifest.start_url), `start_url introuvable: ${manifest.start_url}`);
+    assert.ok(Array.isArray(manifest.icons) && manifest.icons.length > 0);
+    for (const icon of manifest.icons) {
+      assert.ok(existsRel(icon.src), `Icône manquante: ${icon.src}`);
+    }
+  });
+});
+
+describe("config/modules.registry.json — registre des 12 modules", () => {
+  const registry = JSON.parse(readUtf8("config/modules.registry.json"));
+
+  it("déclare exactement 3 onglets et 12 modules, tous actifs (0 planifié)", () => {
+    const tabIds = registry.tabs.map((t) => t.id);
+    assert.deepEqual(tabIds, ["readiness", "seances", "pilotage"]);
+    assert.equal(registry.modules.length, 12);
+
+    const enabled = registry.modules.filter((m) => m.enabled === true);
+    const planned = registry.modules.filter((m) => m.enabled === false);
+    assert.equal(enabled.length, 12);
+    assert.equal(planned.length, 0);
+    assert.deepEqual(
+      enabled.map((m) => m.id).sort(),
+      [
+        "cmj",
+        "handgrip",
+        "neuro-readiness",
+        "physio-telemetry",
+        "reset-t6t7",
+        "tabatapro",
+        "wblt-ankle",
+        "webbreath",
+        "webmental",
+        "webplanner",
+        "webrecovery",
+        "webstrength",
+      ]
+    );
+    assert.deepEqual(planned, []);
+  });
+
+  it("référence des fichiers existants pour tous les modules actifs et aucun SW individuel", () => {
+    for (const mod of registry.modules) {
+      assert.ok(
+        registry.tabs.some((t) => t.id === mod.tab),
+        `Onglet inconnu pour ${mod.id}: ${mod.tab}`
+      );
+      if (mod.enabled) {
+        assert.ok(typeof mod.entry === "string" && mod.entry.length > 0);
+        assert.ok(existsRel(mod.entry), `Point d'entrée manquant pour ${mod.id}: ${mod.entry}`);
+        const html = readUtf8(mod.entry.replace(/^\.\//, ""));
+        assert.equal(
+          /serviceWorker\.register\s*\(/.test(html),
+          false,
+          `${mod.id} ne doit plus enregistrer de sw.js individuel`
+        );
+      }
+    }
+  });
+});
+
+describe("sw.js & garde-fous Qualité/Sécurité", () => {
+  it("aucun fichier des 12 modules n'appelle serviceWorker.register", () => {
+    const registry = JSON.parse(readUtf8("config/modules.registry.json"));
+    const walk = (dir) =>
+      fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
+        const full = path.join(dir, e.name);
+        if (e.isDirectory()) return walk(full);
+        return /\.(js|mjs|html)$/.test(e.name) ? [full] : [];
+      });
+    for (const mod of registry.modules) {
+      const dir = path.dirname(path.join(HUB_ROOT, mod.entry.replace(/^\.\//, "")));
+      for (const file of walk(dir)) {
+        const src = fs.readFileSync(file, "utf8");
+        assert.equal(
+          /serviceWorker\s*\.\s*register\s*\(/.test(src),
+          false,
+          `${path.relative(HUB_ROOT, file)} ne doit pas enregistrer de SW`
+        );
+      }
+    }
+  });
+
+  const swSource = readUtf8("sw.js");
+
+  it("contient skipWaiting(), clients.claim() et caches.delete()", () => {
+    assert.match(swSource, /skipWaiting\s*\(\s*\)/);
+    assert.match(swSource, /clients\.claim\s*\(\s*\)/);
+    assert.match(swSource, /caches\.delete\s*\(/);
+  });
+
+  it("utilise CACHE_VERSION sport-hub-v4 et précache tous les assets existants sur disque", () => {
+    assert.match(swSource, /const\s+CACHE_VERSION\s*=\s*"sport-hub-v4"\s*;/);
+    const match = swSource.match(/const\s+PRECACHE_ASSETS\s*=\s*\[([\s\S]*?)\];/);
+    assert.ok(match, "PRECACHE_ASSETS introuvable dans sw.js");
+    const entries = [...match[1].matchAll(/"([^"]+)"/g)].map((m) => m[1]);
+    assert.ok(entries.length >= 100);
+    assert.ok(entries.includes("./modules/pilotage/webplanner/data/horizon_snapshot.json"));
+    for (const asset of entries) {
+      if (asset === "./") continue;
+      assert.ok(existsRel(asset), `Asset SW introuvable: ${asset}`);
+    }
+  });
+
+  it("respecte l'absence d'innerHTML dans app.js et la règle sticky dans styles.css", () => {
+    const appSource = readUtf8("app.js");
+    assert.equal(/\.innerHTML\b/.test(appSource), false, "app.js ne doit pas utiliser innerHTML");
+
+    const cssSource = readUtf8("styles.css");
+    assert.match(cssSource, /\.hub-header\s*\{[^}]*position:\s*sticky/);
+    assert.equal(
+      /html\s*,\s*body\s*\{[^}]*overflow:\s*hidden/.test(cssSource),
+      false,
+      "html/body ne doivent pas avoir overflow: hidden"
+    );
+  });
+
+  it("n'utilise aucun chemin absolu commençant par '/' dans manifest.json, sw.js (PRECACHE_ASSETS) et config/modules.registry.json", () => {
+    const manifest = JSON.parse(readUtf8("manifest.json"));
+    assert.equal(manifest.start_url, "./");
+    assert.equal(manifest.scope, "./");
+    assert.equal(manifest.start_url.startsWith("/"), false);
+    assert.equal(manifest.scope.startsWith("/"), false);
+    for (const icon of manifest.icons) {
+      assert.equal(icon.src.startsWith("/"), false, `Icône manifest absolue interdite: ${icon.src}`);
+    }
+
+    const match = swSource.match(/const\s+PRECACHE_ASSETS\s*=\s*\[([\s\S]*?)\];/);
+    assert.ok(match, "PRECACHE_ASSETS introuvable dans sw.js");
+    const precacheEntries = [...match[1].matchAll(/"([^"]+)"/g)].map((m) => m[1]);
+    for (const asset of precacheEntries) {
+      assert.equal(asset.startsWith("/"), false, `Asset SW absolu interdit: ${asset}`);
+      assert.ok(asset.startsWith("./"), `Asset SW doit commencer par './': ${asset}`);
+    }
+
+    const registry = JSON.parse(readUtf8("config/modules.registry.json"));
+    for (const mod of registry.modules) {
+      assert.equal(mod.entry.startsWith("/"), false, `Entrée module absolue interdite (${mod.id}): ${mod.entry}`);
+      assert.ok(mod.entry.startsWith("./"), `Entrée module doit commencer par './' (${mod.id}): ${mod.entry}`);
+    }
+
+    const indexHtml = readUtf8("index.html");
+    assert.equal(/(?:src|href)\s*=\s*["']\//.test(indexHtml), false, "index.html ne doit contenir aucun src/href absolu '/'");
+    for (const mod of registry.modules) {
+      const modHtml = readUtf8(mod.entry.replace(/^\.\//, ""));
+      assert.equal(
+        /(?:src|href)\s*=\s*["']\//.test(modHtml),
+        false,
+        `${mod.entry} ne doit contenir aucun src/href absolu '/'`
+      );
+    }
+  });
+
+  it("physio-telemetry/styles.css et gemini_client.js ne contiennent plus de mojibake", () => {
+    const css = readUtf8("modules/pilotage/physio-telemetry/styles.css");
+    const client = readUtf8("modules/pilotage/physio-telemetry/gemini_client.js");
+    const mojibakeRe = /â€”|Ã©|Ã¨|Ã |â€™|â–¸/;
+    assert.equal(mojibakeRe.test(css), false, "Mojibake détecté dans physio-telemetry/styles.css");
+    assert.equal(mojibakeRe.test(client), false, "Mojibake détecté dans physio-telemetry/gemini_client.js");
+  });
+});
+
+describe("shared/hubBridge.js — bus léger même origine", () => {
+  it("crée et valide les messages de pont et rejette les types inconnus", () => {
+    const msg = createBridgeMessage(HUB_EVENTS.VAULT_UPDATED, { key: "k" }, "shell");
+    assert.equal(msg.channel, HUB_CHANNEL_NAME);
+    assert.equal(msg.type, HUB_EVENTS.VAULT_UPDATED);
+    assert.equal(isHubBridgeMessage(msg), true);
+    assert.equal(isHubBridgeMessage({ channel: "OTHER", type: "VAULT_UPDATED" }), false);
+    assert.throws(() => createBridgeMessage("INVALID_EVENT"));
+  });
+
+  it("notifie les abonnés locaux, parent.postMessage même origine et événements storage", () => {
+    const received = [];
+    const postedToParent = [];
+    const listeners = new Map();
+
+    const fakeWindow = {
+      location: { origin: "https://example.github.io" },
+      parent: {
+        postMessage(data, origin) {
+          postedToParent.push({ data, origin });
+        },
+      },
+      addEventListener(type, fn) {
+        listeners.set(type, fn);
+      },
+      removeEventListener(type) {
+        listeners.delete(type);
+      },
+    };
+
+    const bridge = createHubBridge({
+      source: "handgrip",
+      BroadcastChannelImpl: null,
+      windowImpl: fakeWindow,
+    });
+
+    const unsub = bridge.subscribe((msg) => received.push(msg));
+    bridge.notifyLedgerUpdated({ snc: "GREEN" });
+
+    assert.equal(received.length, 1);
+    assert.equal(received[0].type, HUB_EVENTS.LEDGER_UPDATED);
+    assert.equal(received[0].payload.snc, "GREEN");
+    assert.equal(postedToParent.length, 1);
+    assert.equal(postedToParent[0].origin, "https://example.github.io");
+
+    // Simulation d'un événement storage cross-tab
+    listeners.get("storage")({ key: "GLOBAL_ATHLETE_VAULT_V1" });
+    assert.equal(received.length, 2);
+    assert.equal(received[1].type, HUB_EVENTS.VAULT_UPDATED);
+
+    // Un message cross-origin doit être ignoré
+    listeners.get("message")({
+      origin: "https://evil.example",
+      data: createBridgeMessage(HUB_EVENTS.VAULT_UPDATED, {}, "evil"),
+    });
+    assert.equal(received.length, 2);
+
+    unsub();
+    bridge.notifyVaultUpdated({});
+    assert.equal(received.length, 2);
+    bridge.close();
+  });
+});
+
+describe("shared/ecosystemLedger.js — priorité des sources direct vs estimated", () => {
+  function createMemoryStorage() {
+    const store = new Map();
+    return {
+      getItem: (k) => (store.has(k) ? store.get(k) : null),
+      setItem: (k, v) => {
+        store.set(k, String(v));
+      },
+      removeItem: (k) => {
+        store.delete(k);
+      },
+    };
+  }
+
+  function todayLocalKey() {
+    const d = new Date();
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, "0");
+    const day = String(d.getDate()).padStart(2, "0");
+    return `${y}-${m}-${day}`;
+  }
+
+  it("empêche source=estimated (webplanner) d'écraser snc/tendon direct du jour mais met à jour sna", () => {
+    const storage = createMemoryStorage();
+    const today = todayLocalKey();
+
+    updateReadinessFlags({ snc: "GREEN" }, storage, { source: "direct" });
+    updateReadinessFlags({ tendon: "AMBER" }, storage, { source: "direct" });
+
+    const afterEst = updateReadinessFlags(
+      { sna: "RED", snc: "RED", tendon: "RED" },
+      storage,
+      { source: "estimated" }
+    );
+
+    assert.equal(afterEst.readinessFlags.sna, "RED");
+    assert.equal(afterEst.readinessFlags.snc, "GREEN");
+    assert.equal(afterEst.readinessFlags.tendon, "AMBER");
+    assert.deepEqual(afterEst.readinessMeta.sna, { source: "estimated", date: today });
+    assert.deepEqual(afterEst.readinessMeta.snc, { source: "direct", date: today });
+    assert.deepEqual(afterEst.readinessMeta.tendon, { source: "direct", date: today });
+
+    // Une nouvelle mesure directe écrase bien snc/tendon
+    const afterDirect = updateReadinessFlags({ snc: "RED" }, storage, { source: "direct" });
+    assert.equal(afterDirect.readinessFlags.snc, "RED");
+    assert.deepEqual(afterDirect.readinessMeta.snc, { source: "direct", date: today });
+  });
+
+  it("reste rétrocompatible avec l'ancien format sans readinessMeta et autorise estimated si direct date d'un autre jour", () => {
+    const storage = createMemoryStorage();
+    storage.setItem(
+      ECOSYSTEM_LEDGER_KEY,
+      JSON.stringify({
+        schemaVersion: 1,
+        readinessFlags: { sna: "GREEN", snc: "GREEN", tendon: "GREEN", updatedAt: null },
+      })
+    );
+    const noMetaRead = readEcosystemLedger(storage);
+    assert.deepEqual(noMetaRead.readinessMeta, { sna: null, snc: null, tendon: null });
+
+    storage.setItem(
+      ECOSYSTEM_LEDGER_KEY,
+      JSON.stringify({
+        schemaVersion: 1,
+        readinessFlags: { sna: "GREEN", snc: "GREEN", tendon: "GREEN", updatedAt: null },
+        readinessMeta: {
+          sna: null,
+          snc: { source: "direct", date: "2020-01-01" },
+          tendon: null,
+        },
+      })
+    );
+
+    const legacyRead = readEcosystemLedger(storage);
+    assert.equal(legacyRead.readinessFlags.snc, "GREEN");
+
+    const updated = updateReadinessFlags(
+      { snc: "AMBER", tendon: "RED" },
+      storage,
+      { source: "estimated" }
+    );
+    assert.equal(updated.readinessFlags.snc, "AMBER");
+    assert.equal(updated.readinessFlags.tendon, "RED");
+
+    // Appel historique 2 arguments (partial, storageImpl)
+    const legacyCall = updateReadinessFlags({ sna: "AMBER" }, storage);
+    assert.equal(legacyCall.readinessFlags.sna, "AMBER");
+    assert.equal(legacyCall.readinessMeta.sna.source, "direct");
+  });
+
+  it("vérifie les appels explicites source direct/estimated dans les modules", () => {
+    const webplannerSrc = readUtf8("modules/pilotage/webplanner/app.js");
+    assert.match(webplannerSrc, /updateReadinessFlags\([\s\S]*?source:\s*"estimated"/);
+
+    for (const rel of [
+      "modules/readiness/handgrip/app.js",
+      "modules/readiness/neuro-readiness/index.html",
+      "modules/readiness/wblt-ankle/index.html",
+    ]) {
+      const src = readUtf8(rel);
+      assert.match(src, /updateReadinessFlags\([\s\S]*?source:\s*['"]direct['"]/, `${rel} doit passer source: "direct"`);
+    }
+  });
+});
+
+describe("Couche 1 Readiness — fallback GLOBAL_ATHLETE_VAULT_V1", () => {
+  it("préserve les clés locales historiques et lit GLOBAL_ATHLETE_VAULT_V1 + FLAT_KEYS en fallback", () => {
+    const modules = [
+      { path: "modules/readiness/cmj/index.html", legacyKey: "cmj_telemetry_icu_v1" },
+      { path: "modules/readiness/handgrip/app.js", legacyKey: "handgrip_cfg" },
+      { path: "modules/readiness/neuro-readiness/index.html", legacyKey: "neuro_cfg" },
+      { path: "modules/readiness/wblt-ankle/index.html", legacyKey: "wblt_intervals_cfg" },
+    ];
+    for (const mod of modules) {
+      const src = readUtf8(mod.path);
+      assert.ok(src.includes(mod.legacyKey), `${mod.path} doit préserver ${mod.legacyKey}`);
+      assert.ok(src.includes("GLOBAL_ATHLETE_VAULT_V1"), `${mod.path} doit supporter GLOBAL_ATHLETE_VAULT_V1`);
+      assert.ok(src.includes("INTERVALS_ATHLETE_ID"), `${mod.path} doit lire INTERVALS_ATHLETE_ID`);
+      assert.ok(src.includes("INTERVALS_API_KEY"), `${mod.path} doit lire INTERVALS_API_KEY`);
+    }
+  });
+});
+
+describe("shared/migration.js — Export / Import JSON de migration", () => {
+  function createMemoryStorage() {
+    const store = new Map();
+    return {
+      getItem: (k) => (store.has(k) ? store.get(k) : null),
+      setItem: (k, v) => {
+        store.set(k, String(v));
+      },
+      removeItem: (k) => {
+        store.delete(k);
+      },
+      _store: store,
+    };
+  }
+
+  it("exporte GLOBAL_ATHLETE_VAULT_V1 + ECOSYSTEM_ACTIVITY_LEDGER_V1 en omettant les clés API par défaut", () => {
+    const storage = createMemoryStorage();
+    storage.setItem(
+      VAULT_KEY,
+      JSON.stringify({
+        INTERVALS_ATHLETE_ID: "i999",
+        INTERVALS_API_KEY: "secret-icu",
+        GEMINI_API_KEY: "AIza-secret",
+        LLM_MODEL: "gemini-3.5-flash",
+        DRIVE_WEBHOOK_URL: "https://script.google.com/macros/s/abc/exec",
+        DRIVE_WEBHOOK_SECRET: "top-secret",
+      })
+    );
+    updateReadinessFlags({ sna: "GREEN", snc: "AMBER" }, storage, { source: "direct" });
+
+    const publicJson = exportMigrationBackupJson({ includeApiKeys: false, storageImpl: storage });
+    const publicObj = JSON.parse(publicJson);
+    assert.equal(publicObj.schema, MIGRATION_SCHEMA_VERSION);
+    assert.equal(publicObj.includeApiKeys, false);
+    assert.equal(publicObj[VAULT_KEY].INTERVALS_ATHLETE_ID, "i999");
+    assert.equal(publicObj[VAULT_KEY].LLM_MODEL, "gemini-3.5-flash");
+    assert.equal("INTERVALS_API_KEY" in publicObj[VAULT_KEY], false);
+    assert.equal("GEMINI_API_KEY" in publicObj[VAULT_KEY], false);
+    assert.equal("DRIVE_WEBHOOK_URL" in publicObj[VAULT_KEY], false);
+    assert.equal("DRIVE_WEBHOOK_SECRET" in publicObj[VAULT_KEY], false);
+    assert.equal(publicObj[ECOSYSTEM_LEDGER_KEY].readinessFlags.sna, "GREEN");
+    assert.equal(publicObj[ECOSYSTEM_LEDGER_KEY].readinessFlags.snc, "AMBER");
+
+    const fullObj = JSON.parse(
+      exportMigrationBackupJson({ includeApiKeys: true, storageImpl: storage })
+    );
+    assert.equal(fullObj.includeApiKeys, true);
+    assert.equal(fullObj[VAULT_KEY].INTERVALS_API_KEY, "secret-icu");
+    assert.equal(fullObj[VAULT_KEY].GEMINI_API_KEY, "AIza-secret");
+  });
+
+  it("rejette récursivement __proto__, constructor et prototype à l'import sans modifier le stockage", () => {
+    const storage = createMemoryStorage();
+    const maliciousPayloads = [
+      `{"__proto__":{"polluted":true},"${VAULT_KEY}":{}}`,
+      `{"${VAULT_KEY}":{"nested":{"constructor":{"prototype":{"polluted":true}}}}}`,
+      `{"${ECOSYSTEM_LEDGER_KEY}":{"readinessFlags":{},"extra":[{"prototype":{"x":1}}]}}`,
+    ];
+
+    for (const payload of maliciousPayloads) {
+      assert.throws(() => importMigrationBackup(payload, { storageImpl: storage }), /Clé interdite/);
+    }
+    assert.equal(storage.getItem(VAULT_KEY), null);
+    assert.equal(storage.getItem(ECOSYSTEM_LEDGER_KEY), null);
+    assert.equal(({}).polluted, undefined);
+  });
+
+  it("écrit dans localStorage (vault, FLAT_KEYS, ledger) et diffuse via hubBridge", () => {
+    const storage = createMemoryStorage();
+    const bridge = createHubBridge({
+      source: "shell",
+      BroadcastChannelImpl: null,
+      windowImpl: null,
+    });
+    const events = [];
+    bridge.subscribe((msg) => events.push(msg));
+
+    const backup = JSON.stringify({
+      schema: MIGRATION_SCHEMA_VERSION,
+      [VAULT_KEY]: {
+        INTERVALS_ATHLETE_ID: "i42",
+        INTERVALS_API_KEY: "icu-42",
+        GEMINI_API_KEY: "gem-42",
+        LLM_MODEL: "gemini-3.5-flash",
+      },
+      [ECOSYSTEM_LEDGER_KEY]: {
+        schemaVersion: 1,
+        readinessFlags: { sna: "GREEN", snc: "GREEN", tendon: "AMBER", updatedAt: "2026-12-08T07:00:00.000Z" },
+      },
+    });
+
+    const result = importMigrationBackup(backup, { storageImpl: storage, bridge });
+    assert.equal(result.vaultImported, true);
+    assert.equal(result.ledgerImported, true);
+    assert.equal(storage.getItem("INTERVALS_ATHLETE_ID"), "i42");
+    assert.equal(storage.getItem("INTERVALS_API_KEY"), "icu-42");
+    assert.equal(storage.getItem("GEMINI_API_KEY"), "gem-42");
+    assert.equal(readEcosystemLedger(storage).readinessFlags.tendon, "AMBER");
+    assert.deepEqual(
+      events.map((e) => e.type),
+      [HUB_EVENTS.VAULT_UPDATED, HUB_EVENTS.LEDGER_UPDATED]
+    );
+    bridge.close();
+  });
+});
