@@ -1403,3 +1403,6 @@ select::-ms-expand {
 .vault-details-body {
   margin-top: 12px;
 }
+
+/* Masquage visuel des cles API non-login (evite capture Google Password Manager) */
+.secret-mask { -webkit-text-security: disc; }

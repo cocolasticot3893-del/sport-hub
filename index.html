@@ -84,21 +84,21 @@
         <h2 id="settingsModalTitle" class="modal-title">Coffre-fort unifié (GLOBAL_ATHLETE_VAULT_V1)</h2>
         <button id="btnCloseSettings" type="button" class="btn btn-ghost btn-sm" aria-label="Fermer">✕</button>
       </header>
-      <form id="vaultForm" class="modal-body" autocomplete="off">
+      <form id="vaultForm" class="modal-body" autocomplete="on">
         <p class="modal-note">
           Stockage 100 % local au navigateur partagé entre tous les modules sur cette origine. Aucune clé n'est codée en dur.
         </p>
         <div class="field">
           <label for="vAthleteId">Intervals.icu — Athlete ID</label>
-          <input id="vAthleteId" name="INTERVALS_ATHLETE_ID" type="text" placeholder="ex: i123456 ou 0" />
+          <input id="vAthleteId" name="INTERVALS_ATHLETE_ID" type="text" autocomplete="username" placeholder="ex: i123456 ou 0" />
         </div>
         <div class="field">
           <label for="vIntervalsKey">Intervals.icu — API Key</label>
-          <input id="vIntervalsKey" name="INTERVALS_API_KEY" type="password" placeholder="Clé API Intervals.icu" />
+          <input id="vIntervalsKey" name="INTERVALS_API_KEY" type="password" autocomplete="current-password" placeholder="Clé API Intervals.icu" />
         </div>
         <div class="field">
           <label for="vGeminiKey">Gemini — API Key (Assistant &amp; Aide)</label>
-          <input id="vGeminiKey" name="GEMINI_API_KEY" type="password" placeholder="AIza..." />
+          <input id="vGeminiKey" name="GEMINI_API_KEY" type="text" class="secret-mask" autocomplete="off" spellcheck="false" data-lpignore="true" placeholder="AIza..." />
         </div>
         <div class="field">
           <label for="vLlmModel">Modèle LLM par défaut</label>
@@ -110,7 +110,7 @@
         </div>
         <div class="field">
           <label for="vDriveSecret">Secret Webhook Google Drive</label>
-          <input id="vDriveSecret" name="DRIVE_WEBHOOK_SECRET" type="password" placeholder="Secret partagé optionnel" />
+          <input id="vDriveSecret" name="DRIVE_WEBHOOK_SECRET" type="text" class="secret-mask" autocomplete="off" spellcheck="false" data-lpignore="true" placeholder="Secret partagé optionnel" />
         </div>
         <div class="migration-box" role="group" aria-labelledby="migrationBoxTitle">
           <p id="migrationBoxTitle" class="migration-title">

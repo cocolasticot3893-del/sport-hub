@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self' https://intervals.icu https://generativelanguage.googleapis.com https://script.google.com https://script.googleusercontent.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-src 'none'; worker-src 'self';"
+      content="default-src 'self'; script-src 'self'; style-src 'unsafe-inline' 'self'; img-src 'self' data:; connect-src 'self' https://intervals.icu https://generativelanguage.googleapis.com https://script.google.com https://script.googleusercontent.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-src 'none'; worker-src 'self';"
     />
     <meta
       name="viewport"
@@ -1022,15 +1022,15 @@
                 <div class="form-grid">
                   <label class="field">
                     <span>Intervals Athlete ID</span>
-                    <input type="text" name="INTERVALS_ATHLETE_ID" autocomplete="off" placeholder="0 ou i12345" />
+                    <input type="text" name="INTERVALS_ATHLETE_ID" autocomplete="username" placeholder="0 ou i12345" />
                   </label>
                   <label class="field">
                     <span>Intervals API Key</span>
-                    <input type="password" name="INTERVALS_API_KEY" autocomplete="off" />
+                    <input type="password" name="INTERVALS_API_KEY" autocomplete="current-password" />
                   </label>
                   <label class="field">
                     <span>Gemini API Key (optionnel)</span>
-                    <input type="password" name="GEMINI_API_KEY" autocomplete="off" />
+                    <input type="text" name="GEMINI_API_KEY" class="secret-mask" autocomplete="off" spellcheck="false" data-lpignore="true" />
                   </label>
                   <label class="field">
                     <span>Modèle Gemini</span>
@@ -1063,7 +1063,7 @@
                     </label>
                     <label class="field full-span">
                       <span>Google Drive Webhook Secret</span>
-                      <input type="password" name="DRIVE_WEBHOOK_SECRET" autocomplete="off" />
+                      <input type="text" name="DRIVE_WEBHOOK_SECRET" class="secret-mask" autocomplete="off" spellcheck="false" data-lpignore="true" />
                     </label>
                   </div>
                 </details>

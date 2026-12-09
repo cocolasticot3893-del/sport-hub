@@ -648,3 +648,6 @@ body {
   flex-wrap: wrap;
   gap: 8px;
 }
+
+/* Masquage visuel des cles API non-login (evite capture Google Password Manager) */
+.secret-mask { -webkit-text-security: disc; }
