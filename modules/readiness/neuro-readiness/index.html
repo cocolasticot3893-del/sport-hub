@@ -236,15 +236,63 @@
       font-family: monospace;
       font-size: 13px;
     }
+    .results-actions {
+      position: sticky;
+      bottom: 0;
+      z-index: 20;
+      background: var(--bg);
+      padding-top: 8px;
+    }
     .status-log {
       font-family: monospace;
       font-size: 12px;
-      padding: 10px;
-      border-radius: 8px;
-      background: #060709;
+      font-weight: 600;
+      line-height: 1.4;
+      padding: 10px 12px;
+      border-radius: 10px;
+      background: #0b0e14;
       border: 1px solid var(--border);
-      margin-top: 10px;
+      margin-bottom: 10px;
       white-space: pre-wrap;
+      color: var(--text);
+    }
+    #intervals-toast {
+      position: sticky;
+      top: 0;
+      z-index: 40;
+      display: none;
+      margin-bottom: 10px;
+      padding: 10px 12px;
+      border-radius: 10px;
+      font-family: monospace;
+      font-size: 12px;
+      font-weight: 700;
+      line-height: 1.35;
+      border: 1px solid var(--border);
+      background: #141821;
+      color: var(--text);
+      box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+    }
+    #intervals-toast.is-visible { display: block; }
+    .status-pending {
+      border-color: var(--warn) !important;
+      background: #1d1709 !important;
+      color: var(--warn) !important;
+    }
+    .status-ok {
+      border-color: var(--accent) !important;
+      background: #0a2016 !important;
+      color: var(--accent) !important;
+    }
+    .status-error {
+      border-color: var(--danger) !important;
+      background: #240b12 !important;
+      color: #ff6b81 !important;
+    }
+    .status-warn {
+      border-color: var(--warn) !important;
+      background: #1d1709 !important;
+      color: var(--warn) !important;
     }
     body.test-active #gemini-help-widget-host { display: none !important; }
     #macro-diag { margin-top: 8px; font-size: 0.78rem; color: #cbd5e1; background: rgba(0,0,0,0.28); padding: 8px; border-radius: 6px; display: none; white-space: pre-line; font-family: monospace; }
@@ -261,6 +309,7 @@
   </header>
 
   <main>
+    <div id="intervals-toast" role="status" aria-live="polite"></div>
     <!-- ÉCRAN 1 : ACCUEIL -->
     <div id="screen-home" class="screen active">
       <div>
@@ -356,12 +405,12 @@
               <div class="metric-lbl">Précision Stroop</div>
             </div>
           </div>
-          <div id="sync-log" class="status-log">Envoi vers Intervals.icu en cours...</div>
         </div>
       </div>
 
-      <div>
-        <button class="btn-primary" onclick="pushToIntervals()">🔄 Renvoyer vers Intervals.icu</button>
+      <div class="results-actions">
+        <div id="sync-log" class="status-log" role="status" aria-live="polite">En attente d'envoi vers Intervals.icu.</div>
+        <button id="btn-push-intervals" class="btn-primary" onclick="pushToIntervals()">🔄 Renvoyer vers Intervals.icu</button>
         <button class="btn-secondary" onclick="exportHistoryCSV()">📥 Exporter Historique Local (CSV)</button>
         <button class="btn-secondary" onclick="toggleScreen('screen-home')">Retour Accueil</button>
       </div>
@@ -845,17 +894,71 @@ function finishProtocol() {
   });
 }
 
-async function pushToIntervals() {
+let intervalsToastTimer = null;
+let intervalsPushInFlight = false;
+
+function sanitizeIntervalsError(rawText, apiKey) {
+  let clean = String(rawText || '').replace(/\s+/g, ' ').trim();
+  if (apiKey) {
+    clean = clean.split(apiKey).join('[masqué]');
+    try {
+      const b64 = btoa(`API_KEY:${apiKey}`);
+      if (b64) clean = clean.split(b64).join('[masqué]');
+    } catch (_e) {}
+  }
+  clean = clean.replace(/(Basic|Bearer)\s+[A-Za-z0-9+/=._-]+/gi, '$1 [masqué]');
+  clean = clean.replace(/(api[_-]?key\s*[:=]\s*)\S+/gi, '$1[masqué]');
+  if (clean.length > 120) clean = `${clean.slice(0, 117)}...`;
+  return clean;
+}
+
+function setIntervalsStatus(state, message, { durationMs = 0 } = {}) {
+  const statusClass = `status-${state}`;
   const logEl = document.getElementById('sync-log');
+  if (logEl) {
+    logEl.className = `status-log ${statusClass}`;
+    logEl.textContent = message;
+  }
+
+  const toastEl = document.getElementById('intervals-toast');
+  if (toastEl) {
+    if (intervalsToastTimer) {
+      clearTimeout(intervalsToastTimer);
+      intervalsToastTimer = null;
+    }
+    toastEl.className = `is-visible ${statusClass}`;
+    toastEl.textContent = message;
+    if (durationMs > 0) {
+      intervalsToastTimer = setTimeout(() => {
+        toastEl.className = '';
+        toastEl.textContent = '';
+        intervalsToastTimer = null;
+      }, durationMs);
+    }
+  }
+}
+
+async function pushToIntervals() {
+  if (intervalsPushInFlight) return;
+
   const cfg = getSettings();
+  const pushBtn = document.getElementById('btn-push-intervals');
 
   if (!cfg.athlete || !cfg.apikey) {
-    logEl.textContent = "⚠️ API Intervals.icu non configurée. Données sauvegardées en local.";
+    setIntervalsStatus('warn', '⚠️ API Intervals.icu non configurée. Données sauvegardées en local.', { durationMs: 7000 });
     return;
   }
-  if (!lastSessionMetrics) return;
+  if (!lastSessionMetrics) {
+    setIntervalsStatus('warn', '⚠️ Aucune session récente à envoyer.', { durationMs: 6500 });
+    return;
+  }
 
-  logEl.textContent = `⏳ Envoi PUT vers Intervals.icu (${lastSessionMetrics.date})...`;
+  intervalsPushInFlight = true;
+  if (pushBtn) {
+    pushBtn.disabled = true;
+    pushBtn.textContent = '⏳ Envoi en cours...';
+  }
+  setIntervalsStatus('pending', '⏳ Envoi vers Intervals.icu...');
 
   const fieldNames = (cfg.fields || 'PvtMedian,PvtLapses,StroopIES,CognitiveZ').split(',').map(s => s.trim());
   const payload = {};
@@ -871,7 +974,9 @@ async function pushToIntervals() {
 
   try {
     const authHeader = 'Basic ' + btoa(`API_KEY:${cfg.apikey}`);
-    const response = await fetch(`https://intervals.icu/api/v1/athlete/${cfg.athlete.trim()}/wellness/${lastSessionMetrics.date}`, {
+    const athleteId = encodeURIComponent(cfg.athlete.trim());
+    const dayISO = encodeURIComponent(lastSessionMetrics.date);
+    const response = await fetch(`https://intervals.icu/api/v1/athlete/${athleteId}/wellness/${dayISO}`, {
       method: 'PUT',
       headers: {
         'Authorization': authHeader,
@@ -881,16 +986,24 @@ async function pushToIntervals() {
     });
 
     if (response.ok) {
-      logEl.style.color = '#00e676';
-      logEl.textContent = `✅ Synchronisé avec Intervals.icu (${lastSessionMetrics.date}) !`;
+      const now = new Date();
+      const hhmm = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+      setIntervalsStatus('ok', `✅ Neuro 90s synchronisé sur Intervals.icu (${hhmm})`, { durationMs: 7000 });
     } else {
-      const errText = await response.text();
-      logEl.style.color = '#ff1744';
-      logEl.textContent = `❌ Erreur Intervals.icu (${response.status}) : ${errText}`;
+      const errText = await response.text().catch(() => '');
+      const reason = sanitizeIntervalsError(errText || response.statusText, cfg.apikey);
+      const detail = reason ? `${response.status} / ${reason}` : `${response.status}`;
+      setIntervalsStatus('error', `❌ Échec envoi Intervals.icu (HTTP ${detail})`, { durationMs: 8000 });
     }
   } catch (err) {
-    logEl.style.color = '#ff1744';
-    logEl.textContent = `❌ Erreur réseau : ${err.message}`;
+    const reason = sanitizeIntervalsError((err && err.message) || String(err || 'Erreur réseau'), cfg.apikey) || 'Erreur réseau';
+    setIntervalsStatus('error', `❌ Échec envoi Intervals.icu (HTTP réseau / ${reason})`, { durationMs: 8000 });
+  } finally {
+    intervalsPushInFlight = false;
+    if (pushBtn) {
+      pushBtn.disabled = false;
+      pushBtn.textContent = '🔄 Renvoyer vers Intervals.icu';
+    }
   }
 }
 

@@ -139,8 +139,8 @@ describe("sw.js & garde-fous Qualité/Sécurité", () => {
     assert.match(swSource, /caches\.delete\s*\(/);
   });
 
-  it("utilise CACHE_VERSION sport-hub-v4 et précache tous les assets existants sur disque", () => {
-    assert.match(swSource, /const\s+CACHE_VERSION\s*=\s*"sport-hub-v4"\s*;/);
+  it("utilise CACHE_VERSION sport-hub-v5 et précache tous les assets existants sur disque", () => {
+    assert.match(swSource, /const\s+CACHE_VERSION\s*=\s*"sport-hub-v5"\s*;/);
     const match = swSource.match(/const\s+PRECACHE_ASSETS\s*=\s*\[([\s\S]*?)\];/);
     assert.ok(match, "PRECACHE_ASSETS introuvable dans sw.js");
     const entries = [...match[1].matchAll(/"([^"]+)"/g)].map((m) => m[1]);
@@ -207,6 +207,25 @@ describe("sw.js & garde-fous Qualité/Sécurité", () => {
     const mojibakeRe = /â€”|Ã©|Ã¨|Ã |â€™|â–¸/;
     assert.equal(mojibakeRe.test(css), false, "Mojibake détecté dans physio-telemetry/styles.css");
     assert.equal(mojibakeRe.test(client), false, "Mojibake détecté dans physio-telemetry/gemini_client.js");
+  });
+
+  it("neuro-readiness/index.html expose un feedback visuel Intervals.icu explicite et sûr", () => {
+    const neuroHtml = readUtf8("modules/readiness/neuro-readiness/index.html");
+    assert.equal(/\.innerHTML\b/.test(neuroHtml), false, "neuro-readiness ne doit pas utiliser innerHTML");
+    assert.equal(
+      /html\s*,\s*body\s*\{[^}]*overflow:\s*hidden/.test(neuroHtml),
+      false,
+      "html/body de neuro-readiness ne doivent pas avoir overflow: hidden"
+    );
+    assert.match(neuroHtml, /id="intervals-toast"/);
+    assert.match(neuroHtml, /id="sync-log"/);
+    assert.match(neuroHtml, /id="btn-push-intervals"/);
+    assert.match(neuroHtml, /position:\s*sticky/);
+    assert.ok(neuroHtml.includes("⏳ Envoi vers Intervals.icu..."));
+    assert.ok(neuroHtml.includes("✅ Neuro 90s synchronisé sur Intervals.icu"));
+    assert.ok(neuroHtml.includes("❌ Échec envoi Intervals.icu (HTTP"));
+    assert.match(neuroHtml, /sanitizeIntervalsError/);
+    assert.match(neuroHtml, /durationMs:\s*(?:6\d{3}|[7-9]\d{3}|\d{5,})/);
   });
 });
 
