@@ -144,8 +144,8 @@ describe("sw.js & garde-fous Qualité/Sécurité", () => {
     assert.match(swSource, /caches\.delete\s*\(/);
   });
 
-  it("utilise CACHE_VERSION sport-hub-v7 et précache tous les assets existants sur disque (dont glycolab30)", () => {
-    assert.match(swSource, /const\s+CACHE_VERSION\s*=\s*"sport-hub-v7"\s*;/);
+  it("utilise CACHE_VERSION sport-hub-v8 et précache tous les assets existants sur disque (dont glycolab30)", () => {
+    assert.match(swSource, /const\s+CACHE_VERSION\s*=\s*"sport-hub-v8"\s*;/);
     const match = swSource.match(/const\s+PRECACHE_ASSETS\s*=\s*\[([\s\S]*?)\];/);
     assert.ok(match, "PRECACHE_ASSETS introuvable dans sw.js");
     const entries = [...match[1].matchAll(/"([^"]+)"/g)].map((m) => m[1]);

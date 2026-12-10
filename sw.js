@@ -3,7 +3,7 @@
  * Implémente skipWaiting(), clients.claim() et purge stricte des anciens caches.
  */
 
-const CACHE_VERSION = "sport-hub-v7";
+const CACHE_VERSION = "sport-hub-v8";
 const PRECACHE_ASSETS = [
   "./",
   "./index.html",
