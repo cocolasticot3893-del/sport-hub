@@ -57,22 +57,23 @@ describe("manifest.json — PWA installable", () => {
   });
 });
 
-describe("config/modules.registry.json — registre des 12 modules", () => {
+describe("config/modules.registry.json — registre des 13 modules", () => {
   const registry = JSON.parse(readUtf8("config/modules.registry.json"));
 
-  it("déclare exactement 3 onglets et 12 modules, tous actifs (0 planifié)", () => {
+  it("déclare exactement 3 onglets et 13 modules, tous actifs (0 planifié)", () => {
     const tabIds = registry.tabs.map((t) => t.id);
     assert.deepEqual(tabIds, ["readiness", "seances", "pilotage"]);
-    assert.equal(registry.modules.length, 12);
+    assert.equal(registry.modules.length, 13);
 
     const enabled = registry.modules.filter((m) => m.enabled === true);
     const planned = registry.modules.filter((m) => m.enabled === false);
-    assert.equal(enabled.length, 12);
+    assert.equal(enabled.length, 13);
     assert.equal(planned.length, 0);
     assert.deepEqual(
       enabled.map((m) => m.id).sort(),
       [
         "cmj",
+        "glycolab30",
         "handgrip",
         "neuro-readiness",
         "physio-telemetry",
@@ -86,6 +87,10 @@ describe("config/modules.registry.json — registre des 12 modules", () => {
         "webstrength",
       ]
     );
+    const glyco = enabled.find((m) => m.id === "glycolab30");
+    assert.ok(glyco, "Module glycolab30 manquant");
+    assert.equal(glyco.tab, "pilotage");
+    assert.equal(glyco.entry, "./modules/pilotage/glycolab30/index.html");
     assert.deepEqual(planned, []);
   });
 
@@ -110,7 +115,7 @@ describe("config/modules.registry.json — registre des 12 modules", () => {
 });
 
 describe("sw.js & garde-fous Qualité/Sécurité", () => {
-  it("aucun fichier des 12 modules n'appelle serviceWorker.register", () => {
+  it("aucun fichier des 13 modules n'appelle serviceWorker.register", () => {
     const registry = JSON.parse(readUtf8("config/modules.registry.json"));
     const walk = (dir) =>
       fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
@@ -139,13 +144,28 @@ describe("sw.js & garde-fous Qualité/Sécurité", () => {
     assert.match(swSource, /caches\.delete\s*\(/);
   });
 
-  it("utilise CACHE_VERSION sport-hub-v6 et précache tous les assets existants sur disque", () => {
-    assert.match(swSource, /const\s+CACHE_VERSION\s*=\s*"sport-hub-v6"\s*;/);
+  it("utilise CACHE_VERSION sport-hub-v7 et précache tous les assets existants sur disque (dont glycolab30)", () => {
+    assert.match(swSource, /const\s+CACHE_VERSION\s*=\s*"sport-hub-v7"\s*;/);
     const match = swSource.match(/const\s+PRECACHE_ASSETS\s*=\s*\[([\s\S]*?)\];/);
     assert.ok(match, "PRECACHE_ASSETS introuvable dans sw.js");
     const entries = [...match[1].matchAll(/"([^"]+)"/g)].map((m) => m[1]);
-    assert.ok(entries.length >= 100);
+    assert.ok(entries.length >= 110);
     assert.ok(entries.includes("./modules/pilotage/webplanner/data/horizon_snapshot.json"));
+    const glycoAssets = [
+      "./modules/pilotage/glycolab30/index.html",
+      "./modules/pilotage/glycolab30/styles.css",
+      "./modules/pilotage/glycolab30/icon.svg",
+      "./modules/pilotage/glycolab30/js/api-clients.js",
+      "./modules/pilotage/glycolab30/js/app.js",
+      "./modules/pilotage/glycolab30/js/charts.js",
+      "./modules/pilotage/glycolab30/js/engine-cgm.js",
+      "./modules/pilotage/glycolab30/js/engine-evo.js",
+      "./modules/pilotage/glycolab30/js/engine-fuel.js",
+      "./modules/pilotage/glycolab30/js/help-data.js",
+    ];
+    for (const ga of glycoAssets) {
+      assert.ok(entries.includes(ga), `Asset GlycoLab 30 manquant dans sw.js: ${ga}`);
+    }
     for (const asset of entries) {
       if (asset === "./") continue;
       assert.ok(existsRel(asset), `Asset SW introuvable: ${asset}`);
@@ -207,6 +227,19 @@ describe("sw.js & garde-fous Qualité/Sécurité", () => {
     const mojibakeRe = /â€”|Ã©|Ã¨|Ã |â€™|â–¸/;
     assert.equal(mojibakeRe.test(css), false, "Mojibake détecté dans physio-telemetry/styles.css");
     assert.equal(mojibakeRe.test(client), false, "Mojibake détecté dans physio-telemetry/gemini_client.js");
+  });
+
+  it("glycolab30 supporte GLOBAL_ATHLETE_VAULT_V1 en fallback et respecte la règle sticky CSS", () => {
+    const glycoApp = readUtf8("modules/pilotage/glycolab30/js/app.js");
+    assert.ok(glycoApp.includes("GLOBAL_ATHLETE_VAULT_V1"), "glycolab30/js/app.js doit supporter GLOBAL_ATHLETE_VAULT_V1");
+    assert.ok(glycoApp.includes("INTERVALS_API_KEY"), "glycolab30/js/app.js doit lire INTERVALS_API_KEY");
+    assert.ok(glycoApp.includes("GEMINI_API_KEY"), "glycolab30/js/app.js doit lire GEMINI_API_KEY");
+    const glycoCss = readUtf8("modules/pilotage/glycolab30/styles.css");
+    assert.equal(
+      /html\s*,\s*body\s*\{[^}]*overflow(?:-x|-y)?:\s*hidden/.test(glycoCss),
+      false,
+      "html/body de glycolab30 ne doivent pas avoir overflow: hidden"
+    );
   });
 
   it("neuro-readiness/index.html expose un feedback visuel Intervals.icu explicite et sûr", () => {
@@ -539,6 +572,12 @@ describe("app.js — routage par hash & deep-links sécurisés", () => {
         tabId: "pilotage",
         moduleId: "webplanner",
         frameSrc: "./modules/pilotage/webplanner/index.html",
+      },
+      {
+        hash: "#pilotage/glycolab30",
+        tabId: "pilotage",
+        moduleId: "glycolab30",
+        frameSrc: "./modules/pilotage/glycolab30/index.html",
       },
       {
         hash: "#readiness/handgrip",

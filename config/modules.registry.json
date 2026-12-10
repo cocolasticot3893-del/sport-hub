@@ -141,6 +141,17 @@
       "enabled": true,
       "wave": "Lot 3",
       "description": "Architecture de quinzaine, priorités et orchestration multi-modules."
+    },
+    {
+      "id": "glycolab30",
+      "tab": "pilotage",
+      "name": "GlycoLab 30",
+      "shortLabel": "GlycoLab",
+      "icon": "🩸",
+      "entry": "./modules/pilotage/glycolab30/index.html",
+      "enabled": true,
+      "wave": "Lot 3",
+      "description": "Pilotage CGM (FreeStyle Libre 2), glycémie endurance, osmolalité et tolérance GI."
     }
   ]
 }

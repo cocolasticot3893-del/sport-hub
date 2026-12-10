@@ -1,9 +1,9 @@
 /**
- * Service Worker racine unique pour Sport Hub (App Shell + shared/ + 12 modules complets).
+ * Service Worker racine unique pour Sport Hub (App Shell + shared/ + 13 modules complets).
  * Implémente skipWaiting(), clients.claim() et purge stricte des anciens caches.
  */
 
-const CACHE_VERSION = "sport-hub-v6";
+const CACHE_VERSION = "sport-hub-v7";
 const PRECACHE_ASSETS = [
   "./",
   "./index.html",
@@ -124,6 +124,16 @@ const PRECACHE_ASSETS = [
   "./modules/pilotage/webplanner/storage.js",
   "./modules/pilotage/webplanner/vault.js",
   "./modules/pilotage/webplanner/workoutBuilder.js",
+  "./modules/pilotage/glycolab30/index.html",
+  "./modules/pilotage/glycolab30/styles.css",
+  "./modules/pilotage/glycolab30/icon.svg",
+  "./modules/pilotage/glycolab30/js/api-clients.js",
+  "./modules/pilotage/glycolab30/js/app.js",
+  "./modules/pilotage/glycolab30/js/charts.js",
+  "./modules/pilotage/glycolab30/js/engine-cgm.js",
+  "./modules/pilotage/glycolab30/js/engine-evo.js",
+  "./modules/pilotage/glycolab30/js/engine-fuel.js",
+  "./modules/pilotage/glycolab30/js/help-data.js",
 ];
 
 self.addEventListener("install", (event) => {
