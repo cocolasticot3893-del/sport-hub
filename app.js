@@ -3,7 +3,12 @@
  * Sécurité : aucune utilisation de `innerHTML` (exclusivement `textContent` et DOM API).
  */
 
-import { loadVault, saveVault } from "./shared/vault.js";
+import {
+  loadVault,
+  saveVault,
+  fetchLiveGeminiModels,
+  selectPreferredGeminiModel,
+} from "./shared/vault.js";
 import { exportMigrationBackupJson, importMigrationBackup } from "./shared/migration.js";
 import { validateDriveWebhookUrl } from "./shared/driveSync.js";
 import { readEcosystemLedger } from "./shared/ecosystemLedger.js";
@@ -93,6 +98,8 @@ function initDomRefs() {
     settingsBackdrop: document.getElementById("settingsBackdrop"),
     vaultForm: document.getElementById("vaultForm"),
     vaultFeedback: document.getElementById("vaultFeedback"),
+    vLlmModelList: document.getElementById("vLlmModelList"),
+    btnRefreshModels: document.getElementById("btnRefreshModels"),
     btnOpenSettings: document.getElementById("btnOpenSettings"),
     btnCloseSettings: document.getElementById("btnCloseSettings"),
     btnCancelSettings: document.getElementById("btnCancelSettings"),
@@ -594,6 +601,47 @@ function populateVaultForm(vault) {
   els.vaultForm.elements.DRIVE_WEBHOOK_SECRET.value = String(vault.DRIVE_WEBHOOK_SECRET ?? "");
 }
 
+function renderLlmModelOptions(models) {
+  if (!els.vLlmModelList) return;
+  const options = models.map((m) => {
+    const opt = document.createElement("option");
+    opt.value = m.id;
+    opt.label = m.displayName && m.displayName !== m.id ? `${m.id} (${m.displayName})` : m.id;
+    return opt;
+  });
+  els.vLlmModelList.replaceChildren(...options);
+}
+
+async function refreshLlmModels({ forceRefresh = false, showFeedback = false } = {}) {
+  const vault = loadVault();
+  const keyInputVal = String(els.vaultForm?.elements?.GEMINI_API_KEY?.value ?? "").trim();
+  const apiKey = keyInputVal || String(vault.GEMINI_API_KEY ?? "").trim();
+  if (els.btnRefreshModels) els.btnRefreshModels.disabled = true;
+  try {
+    const models = await fetchLiveGeminiModels(apiKey, { forceRefresh });
+    renderLlmModelOptions(models);
+    const modelInput = els.vaultForm?.elements?.LLM_MODEL;
+    if (modelInput) {
+      const preferred = selectPreferredGeminiModel(models, modelInput.value);
+      if (modelInput.value.trim() !== preferred) {
+        modelInput.value = preferred;
+      }
+      if (forceRefresh && !models.some((m) => m.id === vault.LLM_MODEL) && preferred !== vault.LLM_MODEL) {
+        saveVault({ LLM_MODEL: preferred });
+        state.bridge?.notifyVaultUpdated({ updatedBy: "shell" });
+      }
+    }
+    if (showFeedback && els.vaultFeedback) {
+      delete els.vaultFeedback.dataset.tone;
+      els.vaultFeedback.textContent = apiKey
+        ? `Modèles Gemini actualisés (${models.length} disponibles).`
+        : "Clé Gemini absente — liste de secours chargée.";
+    }
+  } finally {
+    if (els.btnRefreshModels) els.btnRefreshModels.disabled = false;
+  }
+}
+
 function openSettingsModal() {
   populateVaultForm(loadVault());
   if (els.chkIncludeApiKeys) {
@@ -602,6 +650,7 @@ function openSettingsModal() {
   els.vaultFeedback.textContent = "";
   delete els.vaultFeedback.dataset.tone;
   els.settingsBackdrop.hidden = false;
+  refreshLlmModels({ forceRefresh: false, showFeedback: false }).catch(() => {});
 }
 
 function closeSettingsModal() {
@@ -621,11 +670,14 @@ function handleVaultSubmit(event) {
     }
   }
 
+  const rawModel = String(fd.get("LLM_MODEL") ?? "").trim();
+  const llmModel = rawModel || selectPreferredGeminiModel([], "");
+
   saveVault({
     INTERVALS_ATHLETE_ID: String(fd.get("INTERVALS_ATHLETE_ID") ?? "").trim(),
     INTERVALS_API_KEY: String(fd.get("INTERVALS_API_KEY") ?? "").trim(),
     GEMINI_API_KEY: String(fd.get("GEMINI_API_KEY") ?? "").trim(),
-    LLM_MODEL: String(fd.get("LLM_MODEL") ?? "").trim(),
+    LLM_MODEL: llmModel,
     DRIVE_WEBHOOK_URL: driveUrl,
     DRIVE_WEBHOOK_SECRET: String(fd.get("DRIVE_WEBHOOK_SECRET") ?? "").trim(),
   });
@@ -699,6 +751,9 @@ function bindEvents() {
   els.btnOpenSettings.addEventListener("click", openSettingsModal);
   els.btnCloseSettings.addEventListener("click", closeSettingsModal);
   els.btnCancelSettings.addEventListener("click", closeSettingsModal);
+  els.btnRefreshModels?.addEventListener("click", () => {
+    refreshLlmModels({ forceRefresh: true, showFeedback: true }).catch(() => {});
+  });
   els.btnExportBackup.addEventListener("click", handleExportBackup);
   els.btnImportBackup.addEventListener("click", handleImportBackupClick);
   els.importBackupInput.addEventListener("change", handleImportBackupFile);

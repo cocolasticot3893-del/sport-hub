@@ -26,7 +26,7 @@ export const DEFAULT_VAULT = Object.freeze({
   INTERVALS_ATHLETE_ID: "0",
   INTERVALS_API_KEY: "",
   GEMINI_API_KEY: "",
-  LLM_MODEL: "gemini-3.5-flash",
+  LLM_MODEL: "gemini-4-hydrogen",
   DRIVE_WEBHOOK_URL: "",
   DRIVE_WEBHOOK_SECRET: "",
   updatedAt: null,
@@ -479,3 +479,226 @@ export const saveVault = defaultVault.saveVault;
 export const resetVault = defaultVault.resetVault;
 export const exportVaultJson = defaultVault.exportVaultJson;
 export const importVaultJson = defaultVault.importVaultJson;
+
+export const GEMINI_MODELS_CACHE_KEY = "SPORT_HUB_GEMINI_MODELS_V1";
+export const GEMINI_MODELS_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+export const GEMINI_FALLBACK_MODELS = Object.freeze([
+  "gemini-4-hydrogen",
+  "gemini-4-argon",
+  "gemini-3.8-flash",
+  "gemini-3-flash",
+  "gemini-2.5-flash",
+]);
+
+const GEMINI_MODELS_ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/models";
+const EXCLUDED_GEMINI_MODEL_RE =
+  /(?:nano[\s_-]?banana|imagen|veo|tts|audio|embedding|aqa|deep[\s_-]?research|antigravity|computer[\s_-]?use|robotics|lyria|gemma|learnlm|exp[\s_-]?image|image[\s_-]?generation|native[\s_-]?audio|live-)/i;
+
+const FAMILY_RANKS = [
+  ["hydrogen", 60],
+  ["argon", 55],
+  ["carbon", 50],
+  ["ultra", 48],
+  ["pro", 45],
+];
+
+/**
+ * Retourne la liste de secours ordonnée des modèles Gemini.
+ * @returns {Array<{ id: string, displayName: string }>}
+ */
+export function getFallbackGeminiModels() {
+  return GEMINI_FALLBACK_MODELS.map((id) => ({ id, displayName: id }));
+}
+
+function parseGeminiVersion(lowerId) {
+  const match = /^gemini-(\d+)(?:\.(\d+))?(?:-|$)/.exec(lowerId);
+  if (!match) return { major: 0, minor: 0 };
+  return {
+    major: Number(match[1]),
+    minor: match[2] ? Number(match[2]) : 0,
+  };
+}
+
+function getGeminiFamilyRank(lowerId) {
+  for (const [token, rank] of FAMILY_RANKS) {
+    if (lowerId.includes(token)) return rank;
+  }
+  if (lowerId.includes("flash")) {
+    return lowerId.includes("lite") ? 30 : 40;
+  }
+  return 20;
+}
+
+function scoreGeminiModel(id) {
+  const lowerId = id.toLowerCase();
+  const { major, minor } = parseGeminiVersion(lowerId);
+  const familyRank = getGeminiFamilyRank(lowerId);
+  const isStable = /(?:^|[-_.])(?:preview|exp(?:erimental)?|latest)(?:[-_.]|\d|$)/.test(lowerId)
+    ? 0
+    : 1;
+  const isDatedSnapshot = /-(?:\d{3}|\d{2}-\d{2,4}|\d{4}-\d{2}-\d{2}|\d{8})$/.test(lowerId)
+    ? 1
+    : 0;
+  return [major, minor, familyRank, isStable, -isDatedSnapshot];
+}
+
+function compareGeminiEntries(a, b) {
+  for (let i = 0; i < a.tuple.length; i += 1) {
+    if (b.tuple[i] !== a.tuple[i]) {
+      return b.tuple[i] - a.tuple[i];
+    }
+  }
+  return a.id.localeCompare(b.id);
+}
+
+function toGeminiCandidate(raw) {
+  const isStr = typeof raw === "string";
+  const rawName = isStr ? raw : raw?.name ?? raw?.id ?? "";
+  const id = String(rawName).trim().replace(/^models\//i, "");
+  if (!id || !/^gemini-/i.test(id)) return null;
+
+  const methods = !isStr && Array.isArray(raw?.supportedGenerationMethods)
+    ? raw.supportedGenerationMethods
+    : null;
+  if (methods && !methods.includes("generateContent")) return null;
+
+  const rawDisplay = !isStr && typeof raw?.displayName === "string" ? raw.displayName.trim() : "";
+  const displayName = rawDisplay || id;
+  if (EXCLUDED_GEMINI_MODEL_RE.test(id) || EXCLUDED_GEMINI_MODEL_RE.test(displayName)) {
+    return null;
+  }
+
+  return {
+    id,
+    displayName,
+    normId: id.toLowerCase(),
+    normDisplay: displayName.replace(/\s+/g, " ").toLowerCase(),
+    tuple: scoreGeminiModel(id),
+  };
+}
+
+/**
+ * Filtre, déduplique et classe les modèles Gemini selon la règle commune.
+ * @param {unknown[]} rawModels
+ * @returns {Array<{ id: string, displayName: string }>}
+ */
+export function filterAndRankGeminiModels(rawModels) {
+  if (!Array.isArray(rawModels)) return [];
+  const candidates = rawModels.map(toGeminiCandidate).filter(Boolean);
+  candidates.sort(compareGeminiEntries);
+
+  const seenIds = new Set();
+  const seenDisplay = new Set();
+  const ranked = [];
+  for (const item of candidates) {
+    if (seenIds.has(item.normId) || seenDisplay.has(item.normDisplay)) continue;
+    seenIds.add(item.normId);
+    seenDisplay.add(item.normDisplay);
+    ranked.push({ id: item.id, displayName: item.displayName });
+  }
+  return ranked;
+}
+
+/**
+ * Sélectionne le meilleur modèle Gemini disponible (ou le 1er modèle trié si absent/obsolète).
+ * @param {Array<string | { id?: string }>} models
+ * @param {string} [savedModel=""]
+ * @returns {string}
+ */
+export function selectPreferredGeminiModel(models, savedModel = "") {
+  const list = Array.isArray(models) && models.length > 0 ? models : getFallbackGeminiModels();
+  const ids = list.map((m) => (typeof m === "string" ? m : m?.id)).filter(Boolean);
+  const cleanSaved = typeof savedModel === "string" ? savedModel.trim().replace(/^models\//i, "") : "";
+  if (cleanSaved && ids.includes(cleanSaved)) {
+    return cleanSaved;
+  }
+  return ids[0] || GEMINI_FALLBACK_MODELS[0];
+}
+
+function readGeminiModelsCache(storageImpl, allowStale = false) {
+  const ls = storageImpl ?? getSafeLocalStorage();
+  if (!ls) return null;
+  try {
+    const raw = ls.getItem(GEMINI_MODELS_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || !Array.isArray(parsed.models)) return null;
+    const age = Date.now() - Number(parsed.updatedAt || 0);
+    if (!allowStale && age > GEMINI_MODELS_CACHE_TTL_MS) return null;
+    const ranked = filterAndRankGeminiModels(parsed.models);
+    return ranked.length > 0 ? ranked : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeGeminiModelsCache(models, storageImpl) {
+  const ls = storageImpl ?? getSafeLocalStorage();
+  if (!ls) return;
+  try {
+    ls.setItem(
+      GEMINI_MODELS_CACHE_KEY,
+      JSON.stringify({ updatedAt: Date.now(), models })
+    );
+  } catch {
+    // Quota ou stockage restreint
+  }
+}
+
+async function fetchPaginatedGeminiModels(cleanKey, fetchImpl) {
+  const collected = [];
+  let pageToken = "";
+  for (let page = 0; page < 10; page += 1) {
+    const tokenParam = pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : "";
+    const url = `${GEMINI_MODELS_ENDPOINT}?pageSize=100${tokenParam}`;
+    const res = await fetchImpl(url, {
+      method: "GET",
+      headers: { "x-goog-api-key": cleanKey },
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    if (Array.isArray(data?.models)) {
+      collected.push(...data.models);
+    }
+    pageToken = typeof data?.nextPageToken === "string" ? data.nextPageToken.trim() : "";
+    if (!pageToken) break;
+  }
+  return collected;
+}
+
+/**
+ * Récupère, filtre et met en cache (24h) les modèles Gemini live, avec fallback hors-ligne.
+ * @param {string} apiKey
+ * @param {object} [options]
+ * @param {boolean} [options.forceRefresh=false]
+ * @param {typeof fetch} [options.fetchImpl]
+ * @param {Storage | null} [options.storageImpl]
+ * @returns {Promise<Array<{ id: string, displayName: string }>>}
+ */
+export async function fetchLiveGeminiModels(
+  apiKey,
+  { forceRefresh = false, fetchImpl = globalThis.fetch, storageImpl = null } = {}
+) {
+  if (!forceRefresh) {
+    const cached = readGeminiModelsCache(storageImpl, false);
+    if (cached) return cached;
+  }
+
+  const cleanKey = typeof apiKey === "string" ? apiKey.trim() : "";
+  if (!cleanKey || typeof fetchImpl !== "function") {
+    return readGeminiModelsCache(storageImpl, true) ?? getFallbackGeminiModels();
+  }
+
+  try {
+    const rawModels = await fetchPaginatedGeminiModels(cleanKey, fetchImpl);
+    const ranked = filterAndRankGeminiModels(rawModels);
+    if (ranked.length > 0) {
+      writeGeminiModelsCache(ranked, storageImpl);
+      return ranked;
+    }
+  } catch {
+    // Hors-ligne ou erreur réseau/API : repli sur cache ou liste statique
+  }
+
+  return readGeminiModelsCache(storageImpl, true) ?? getFallbackGeminiModels();
+}

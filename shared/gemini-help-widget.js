@@ -9,15 +9,16 @@
   var HOST_ID = "gemini-help-widget-host";
   var DEFAULT_STORAGE_KEYS = ["GEMINI_API_KEY", "dc_gemini_api_key", "gemini_api_key"];
   var VAULT_STORAGE_KEY = "GLOBAL_ATHLETE_VAULT_V1";
+  var GEMINI_MODELS_CACHE_KEY = "SPORT_HUB_GEMINI_MODELS_V1";
+  var GEMINI_MODELS_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
   var MODEL_FALLBACK_CHAIN = [
     "gemini-4-hydrogen",
     "gemini-4-argon",
-    "gemini-4-neon",
     "gemini-3.8-flash",
     "gemini-3-flash",
-    "gemini-3-pro",
     "gemini-2.5-flash"
   ];
+  var EXCLUDED_MODEL_RE = /(?:nano[\s_-]?banana|imagen|veo|tts|audio|embedding|aqa|deep[\s_-]?research|antigravity|computer[\s_-]?use|robotics|lyria|gemma|learnlm|exp[\s_-]?image|image[\s_-]?generation|native[\s_-]?audio|live-)/i;
   var QUICK_ACTIONS_RE = /<quick_actions>\s*([\s\S]*?)\s*<\/quick_actions>/i;
 
   var STYLES = [
@@ -239,6 +240,7 @@
     isRecording: false,
     history: [],
     currentQuickActions: [],
+    availableModels: MODEL_FALLBACK_CHAIN.slice(),
     selectedModel: "auto",
     lastUsedModel: null,
     config: normalizeConfig({})
@@ -315,6 +317,186 @@
     } catch (_err) {
       // Ignorer
     }
+  }
+
+  function getStoredLlmModel() {
+    try {
+      var vaultRaw = global.localStorage.getItem(VAULT_STORAGE_KEY);
+      if (vaultRaw) {
+        var vault = JSON.parse(vaultRaw);
+        if (vault && typeof vault.LLM_MODEL === "string" && vault.LLM_MODEL.trim()) {
+          return vault.LLM_MODEL.trim().replace(/^models\//i, "");
+        }
+      }
+      var flat = global.localStorage.getItem("LLM_MODEL");
+      if (flat && typeof flat === "string" && flat.trim()) {
+        return flat.trim().replace(/^models\//i, "");
+      }
+    } catch (_err) {
+      // localStorage indisponible ou JSON invalide
+    }
+    return "";
+  }
+
+  function getGeminiFamilyRank(lowerId) {
+    var table = [
+      ["hydrogen", 60],
+      ["argon", 55],
+      ["carbon", 50],
+      ["ultra", 48],
+      ["pro", 45]
+    ];
+    for (var i = 0; i < table.length; i++) {
+      if (lowerId.indexOf(table[i][0]) !== -1) return table[i][1];
+    }
+    if (lowerId.indexOf("flash") !== -1) {
+      return lowerId.indexOf("lite") !== -1 ? 30 : 40;
+    }
+    return 20;
+  }
+
+  function scoreGeminiModel(id) {
+    var lowerId = id.toLowerCase();
+    var m = /^gemini-(\d+)(?:\.(\d+))?(?:-|$)/.exec(lowerId);
+    var major = m ? Number(m[1]) : 0;
+    var minor = m && m[2] ? Number(m[2]) : 0;
+    var familyRank = getGeminiFamilyRank(lowerId);
+    var isStable = /(?:^|[-_.])(?:preview|exp(?:erimental)?|latest)(?:[-_.]|\d|$)/.test(lowerId) ? 0 : 1;
+    var isDated = /-(?:\d{3}|\d{2}-\d{2,4}|\d{4}-\d{2}-\d{2}|\d{8})$/.test(lowerId) ? 1 : 0;
+    return [major, minor, familyRank, isStable, -isDated];
+  }
+
+  function compareRankedModels(a, b) {
+    for (var i = 0; i < a.tuple.length; i++) {
+      if (b.tuple[i] !== a.tuple[i]) return b.tuple[i] - a.tuple[i];
+    }
+    return a.id.localeCompare(b.id);
+  }
+
+  function toModelCandidate(raw) {
+    var isStr = typeof raw === "string";
+    var rawName = isStr ? raw : (raw && (raw.name || raw.id)) || "";
+    var id = String(rawName).trim().replace(/^models\//i, "");
+    if (!id || !/^gemini-/i.test(id)) return null;
+    var methods = !isStr && raw && Array.isArray(raw.supportedGenerationMethods)
+      ? raw.supportedGenerationMethods
+      : null;
+    if (methods && methods.indexOf("generateContent") === -1) return null;
+    var displayName = !isStr && raw && typeof raw.displayName === "string" && raw.displayName.trim()
+      ? raw.displayName.trim()
+      : id;
+    if (EXCLUDED_MODEL_RE.test(id) || EXCLUDED_MODEL_RE.test(displayName)) return null;
+    return {
+      id: id,
+      displayName: displayName,
+      normId: id.toLowerCase(),
+      normDisplay: displayName.replace(/\s+/g, " ").toLowerCase(),
+      tuple: scoreGeminiModel(id)
+    };
+  }
+
+  function filterAndRankGeminiModels(rawModels) {
+    if (!Array.isArray(rawModels)) return [];
+    var candidates = [];
+    for (var i = 0; i < rawModels.length; i++) {
+      var cand = toModelCandidate(rawModels[i]);
+      if (cand) candidates.push(cand);
+    }
+    candidates.sort(compareRankedModels);
+    var seenIds = {};
+    var seenDisp = {};
+    var out = [];
+    for (var j = 0; j < candidates.length; j++) {
+      var item = candidates[j];
+      if (seenIds[item.normId] || seenDisp[item.normDisplay]) continue;
+      seenIds[item.normId] = true;
+      seenDisp[item.normDisplay] = true;
+      out.push({ id: item.id, displayName: item.displayName });
+    }
+    return out;
+  }
+
+  function selectPreferredModel(modelIds, savedModel) {
+    var list = Array.isArray(modelIds) && modelIds.length ? modelIds : MODEL_FALLBACK_CHAIN;
+    var cleanSaved = typeof savedModel === "string" ? savedModel.trim().replace(/^models\//i, "") : "";
+    if (cleanSaved && list.indexOf(cleanSaved) !== -1) return cleanSaved;
+    return list[0] || MODEL_FALLBACK_CHAIN[0];
+  }
+
+  function readCachedModelIds(allowStale) {
+    try {
+      var raw = global.localStorage.getItem(GEMINI_MODELS_CACHE_KEY);
+      if (!raw) return null;
+      var parsed = JSON.parse(raw);
+      if (!parsed || !Array.isArray(parsed.models)) return null;
+      if (!allowStale && Date.now() - Number(parsed.updatedAt || 0) > GEMINI_MODELS_CACHE_TTL_MS) {
+        return null;
+      }
+      var ranked = filterAndRankGeminiModels(parsed.models);
+      return ranked.length ? ranked.map(function (m) { return m.id; }) : null;
+    } catch (_err) {
+      return null;
+    }
+  }
+
+  function writeCachedModels(models) {
+    try {
+      global.localStorage.setItem(
+        GEMINI_MODELS_CACHE_KEY,
+        JSON.stringify({ updatedAt: Date.now(), models: models })
+      );
+    } catch (_err) {
+      // Ignorer erreur quota
+    }
+  }
+
+  async function refreshAvailableModels(forceRefresh) {
+    if (!forceRefresh) {
+      var cached = readCachedModelIds(false);
+      if (cached) {
+        state.availableModels = cached;
+        populateModelSelect();
+        return cached;
+      }
+    }
+    var apiKey = getStoredApiKey();
+    if (!apiKey || typeof fetch !== "function") {
+      state.availableModels = readCachedModelIds(true) || MODEL_FALLBACK_CHAIN.slice();
+      populateModelSelect();
+      return state.availableModels;
+    }
+    try {
+      var collected = [];
+      var pageToken = "";
+      for (var page = 0; page < 10; page++) {
+        var url =
+          "https://generativelanguage.googleapis.com/v1beta/models?pageSize=100" +
+          (pageToken ? "&pageToken=" + encodeURIComponent(pageToken) : "");
+        var res = await fetch(url, {
+          method: "GET",
+          headers: { "x-goog-api-key": apiKey }
+        });
+        if (!res.ok) throw new Error("HTTP " + res.status);
+        var data = await res.json();
+        if (Array.isArray(data && data.models)) {
+          collected = collected.concat(data.models);
+        }
+        pageToken = data && typeof data.nextPageToken === "string" ? data.nextPageToken.trim() : "";
+        if (!pageToken) break;
+      }
+      var ranked = filterAndRankGeminiModels(collected);
+      if (ranked.length) {
+        writeCachedModels(ranked);
+        state.availableModels = ranked.map(function (m) { return m.id; });
+        populateModelSelect();
+        return state.availableModels;
+      }
+    } catch (_err) {
+      // Hors-ligne : repli sur cache ou chaîne statique
+    }
+    state.availableModels = readCachedModelIds(true) || MODEL_FALLBACK_CHAIN.slice();
+    populateModelSelect();
+    return state.availableModels;
   }
 
   function readLiveContext() {
@@ -406,13 +588,15 @@
   }
 
   function getOrderedModels() {
-    if (state.selectedModel && state.selectedModel !== "auto") {
-      var rest = MODEL_FALLBACK_CHAIN.filter(function (m) {
-        return m !== state.selectedModel;
-      });
-      return [state.selectedModel].concat(rest);
-    }
-    return MODEL_FALLBACK_CHAIN.slice();
+    var base = state.availableModels.length ? state.availableModels.slice() : MODEL_FALLBACK_CHAIN.slice();
+    var primary =
+      state.selectedModel && state.selectedModel !== "auto"
+        ? state.selectedModel
+        : selectPreferredModel(base, getStoredLlmModel());
+    var rest = base.filter(function (m) {
+      return m !== primary;
+    });
+    return [primary].concat(rest);
   }
 
   async function callGeminiClient(contents, includeQuickActions) {
@@ -660,6 +844,7 @@
     state.shadow.appendChild(root);
     cacheRefs(root);
     bindEvents(root);
+    state.availableModels = readCachedModelIds(false) || MODEL_FALLBACK_CHAIN.slice();
     populateModelSelect();
     state.mounted = true;
     setVisible(state.dockVisible !== false);
@@ -681,17 +866,22 @@
   function populateModelSelect() {
     var sel = state.els.modelSelect;
     if (!sel) return;
-    sel.innerHTML = "";
+    var models = state.availableModels.length ? state.availableModels : MODEL_FALLBACK_CHAIN;
+    var preferred = selectPreferredModel(models, getStoredLlmModel());
+    sel.textContent = "";
     var autoOpt = document.createElement("option");
     autoOpt.value = "auto";
-    autoOpt.textContent = "Auto (chaîne fallback)";
+    autoOpt.textContent = "Auto (" + preferred + ")";
     sel.appendChild(autoOpt);
 
-    for (var i = 0; i < MODEL_FALLBACK_CHAIN.length; i++) {
+    for (var i = 0; i < models.length; i++) {
       var opt = document.createElement("option");
-      opt.value = MODEL_FALLBACK_CHAIN[i];
-      opt.textContent = MODEL_FALLBACK_CHAIN[i];
+      opt.value = models[i];
+      opt.textContent = models[i];
       sel.appendChild(opt);
+    }
+    if (state.selectedModel !== "auto" && models.indexOf(state.selectedModel) === -1) {
+      state.selectedModel = "auto";
     }
     sel.value = state.selectedModel;
   }
@@ -894,6 +1084,7 @@
     state.keyDrawerOpen = false;
     state.els.keyDrawer.classList.remove("is-open");
     updateKeyButtonStatus();
+    refreshAvailableModels(true);
   }
 
   function handleDeleteKey() {
@@ -1168,6 +1359,7 @@
     state.els.modal.classList.remove("is-open");
     state.els.drawer.classList.add("is-open");
     updateKeyButtonStatus();
+    refreshAvailableModels(false);
     setTimeout(function () {
       if (state.els.chatInput) state.els.chatInput.focus();
     }, 60);

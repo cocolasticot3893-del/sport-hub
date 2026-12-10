@@ -8,10 +8,22 @@ const DEFAULT_TIMEOUT_MS = 60000;
 
 export const PREFERRED_MODEL_ORDER = Object.freeze([
   "gemini-4-hydrogen",
+  "gemini-4-argon",
   "gemini-3.8-flash",
-  "gemini-3.5-flash",
-  "gemini-flash-latest"
+  "gemini-3-flash",
+  "gemini-2.5-flash"
 ]);
+
+const EXCLUDED_MODEL_RE =
+  /(?:nano[\s_-]?banana|imagen|veo|tts|audio|embedding|aqa|deep[\s_-]?research|antigravity|computer[\s_-]?use|robotics|lyria|gemma|learnlm|exp[\s_-]?image|image[\s_-]?generation|native[\s_-]?audio|live-)/i;
+
+const FAMILY_RANKS = [
+  ["hydrogen", 60],
+  ["argon", 55],
+  ["carbon", 50],
+  ["ultra", 48],
+  ["pro", 45]
+];
 
 export const SYSTEM_PROMPT = `Tu es un physiologiste de l'exercice et data scientist du sport (approche First Principles).
 
@@ -128,36 +140,94 @@ async function fetchWithTimeout(url, options = {}, timeoutMs = DEFAULT_TIMEOUT_M
   }
 }
 
-export function pickBestAvailableModel(modelsList, currentSavedModel = "", excludeIds = []) {
-  const excluded = new Set(excludeIds.map(cleanModelId).filter(Boolean));
-  const availableIds = (Array.isArray(modelsList) ? modelsList : [])
-    .map((m) => cleanModelId(typeof m === "string" ? m : m?.id || m?.name || ""))
-    .filter((id) => id && !excluded.has(id));
+function getGeminiFamilyRank(lowerId) {
+  for (const [token, rank] of FAMILY_RANKS) {
+    if (lowerId.includes(token)) return rank;
+  }
+  if (lowerId.includes("flash")) {
+    return lowerId.includes("lite") ? 30 : 40;
+  }
+  return 20;
+}
 
-  const saved = cleanModelId(currentSavedModel);
+function scoreGeminiModel(id) {
+  const lowerId = id.toLowerCase();
+  const match = /^gemini-(\d+)(?:\.(\d+))?(?:-|$)/.exec(lowerId);
+  const major = match ? Number(match[1]) : 0;
+  const minor = match && match[2] ? Number(match[2]) : 0;
+  const familyRank = getGeminiFamilyRank(lowerId);
+  const isStable = /(?:^|[-_.])(?:preview|exp(?:erimental)?|latest)(?:[-_.]|\d|$)/.test(lowerId) ? 0 : 1;
+  const isDated = /-(?:\d{3}|\d{2}-\d{2,4}|\d{4}-\d{2}-\d{2}|\d{8})$/.test(lowerId) ? 1 : 0;
+  return [major, minor, familyRank, isStable, -isDated];
+}
 
-  if (availableIds.length === 0) {
-    return saved && !excluded.has(saved) ? saved : PREFERRED_MODEL_ORDER[0];
+function compareRankedEntries(a, b) {
+  for (let i = 0; i < a.tuple.length; i += 1) {
+    if (b.tuple[i] !== a.tuple[i]) return b.tuple[i] - a.tuple[i];
+  }
+  return a.id.localeCompare(b.id);
+}
+
+function toGeminiCandidate(raw) {
+  const isStr = typeof raw === "string";
+  const rawName = isStr ? raw : raw?.name ?? raw?.id ?? "";
+  const id = cleanModelId(rawName);
+  if (!id || !/^gemini-/i.test(id)) return null;
+
+  const methods = !isStr && Array.isArray(raw?.supportedGenerationMethods)
+    ? raw.supportedGenerationMethods
+    : null;
+  if (methods && !methods.includes("generateContent")) return null;
+
+  const rawDisplay = !isStr && typeof raw?.displayName === "string" ? raw.displayName.trim() : "";
+  const displayName = rawDisplay || id;
+  if (EXCLUDED_MODEL_RE.test(id) || EXCLUDED_MODEL_RE.test(displayName)) {
+    return null;
   }
 
-  // Priorite a gemini-4-hydrogen si l'utilisateur etait sur un ancien defaut deprecie
-  if (saved && saved !== "gemini-2.5-flash" && saved !== "gemini-3.5-flash" && availableIds.includes(saved)) {
+  return {
+    id,
+    displayName,
+    normId: id.toLowerCase(),
+    normDisplay: displayName.replace(/\s+/g, " ").toLowerCase(),
+    tuple: scoreGeminiModel(id)
+  };
+}
+
+export function filterAndRankGeminiModels(rawModels) {
+  if (!Array.isArray(rawModels)) return [];
+  const candidates = rawModels.map(toGeminiCandidate).filter(Boolean);
+  candidates.sort(compareRankedEntries);
+
+  const seenIds = new Set();
+  const seenDisplay = new Set();
+  const ranked = [];
+  for (const item of candidates) {
+    if (seenIds.has(item.normId) || seenDisplay.has(item.normDisplay)) continue;
+    seenIds.add(item.normId);
+    seenDisplay.add(item.normDisplay);
+    ranked.push({ id: item.id, displayName: item.displayName });
+  }
+  return ranked;
+}
+
+export function pickBestAvailableModel(modelsList, currentSavedModel = "", excludeIds = []) {
+  const excluded = new Set(excludeIds.map((x) => cleanModelId(x).toLowerCase()).filter(Boolean));
+  const ranked = filterAndRankGeminiModels(modelsList).filter(
+    (m) => !excluded.has(m.id.toLowerCase())
+  );
+  const saved = cleanModelId(currentSavedModel);
+
+  if (ranked.length === 0) {
+    const fallback = PREFERRED_MODEL_ORDER.find((id) => !excluded.has(id.toLowerCase()));
+    return fallback || PREFERRED_MODEL_ORDER[0];
+  }
+
+  if (saved && ranked.some((m) => m.id === saved)) {
     return saved;
   }
 
-  for (const candidate of PREFERRED_MODEL_ORDER) {
-    if (availableIds.includes(candidate)) {
-      return candidate;
-    }
-  }
-
-  const hydrogenLike = availableIds.find((id) => id.includes("hydrogen"));
-  if (hydrogenLike) return hydrogenLike;
-
-  const flashLike = availableIds.find((id) => id.includes("flash") && !id.includes("thinking") && !id.includes("image"));
-  if (flashLike) return flashLike;
-
-  return availableIds[0];
+  return ranked[0].id;
 }
 
 export async function fetchAvailableGeminiModels(geminiApiKey) {
@@ -166,33 +236,28 @@ export async function fetchAvailableGeminiModels(geminiApiKey) {
     throw new Error("Cle API Gemini requise pour lister les modeles.");
   }
 
-  const url = `${GEMINI_BASE_URL}?key=${encodeURIComponent(cleanKey)}&pageSize=100`;
-  const response = await fetchWithTimeout(url, { method: "GET" }, 15000);
-  if (!response.ok) {
-    const errText = await response.text().catch(() => "");
-    throw new Error(`Erreur Gemini Models HTTP ${response.status} : ${errText.slice(0, 160)}`);
+  const collected = [];
+  let pageToken = "";
+  for (let page = 0; page < 10; page += 1) {
+    const tokenParam = pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : "";
+    const url = `${GEMINI_BASE_URL}?pageSize=100${tokenParam}`;
+    const response = await fetchWithTimeout(
+      url,
+      { method: "GET", headers: { "x-goog-api-key": cleanKey } },
+      15000
+    );
+    if (!response.ok) {
+      const errText = await response.text().catch(() => "");
+      throw new Error(`Erreur Gemini Models HTTP ${response.status} : ${errText.slice(0, 160)}`);
+    }
+    const data = await response.json();
+    if (Array.isArray(data?.models)) {
+      collected.push(...data.models);
+    }
+    pageToken = typeof data?.nextPageToken === "string" ? data.nextPageToken.trim() : "";
+    if (!pageToken) break;
   }
-
-  const data = await response.json();
-  const models = Array.isArray(data?.models) ? data.models : [];
-  return models
-    .filter((m) => {
-      const name = String(m?.name || "");
-      const methods = Array.isArray(m?.supportedGenerationMethods) ? m.supportedGenerationMethods : [];
-      return name.includes("gemini-") && methods.includes("generateContent");
-    })
-    .map((m) => ({
-      id: cleanModelId(m.name),
-      displayName: String(m.displayName || cleanModelId(m.name))
-    }))
-    .sort((a, b) => {
-      const ia = PREFERRED_MODEL_ORDER.indexOf(a.id);
-      const ib = PREFERRED_MODEL_ORDER.indexOf(b.id);
-      if (ia !== -1 || ib !== -1) {
-        return (ia === -1 ? 999 : ia) - (ib === -1 ? 999 : ib);
-      }
-      return b.id.localeCompare(a.id);
-    });
+  return filterAndRankGeminiModels(collected);
 }
 
 function compactWorkIntervals(intervals) {

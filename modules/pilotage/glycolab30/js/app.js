@@ -28,7 +28,7 @@
         icuAthleteId: "0",
         icuApiKey: "",
         geminiApiKey: "",
-        geminiModel: "gemini-2.5-flash",
+        geminiModel: "gemini-4-hydrogen",
         gistToken: "",
         gistId: "",
         gistLastSync: ""
@@ -75,7 +75,7 @@
     }
   }
 
-  /* Fallback léger et non-intrusif vers le coffre-fort partagé Sport Hub */
+  /* Synchronisation bidirectionnelle avec le coffre-fort partagé Sport Hub */
   function readGlobalVaultFallback() {
     let vault = {};
     try {
@@ -90,8 +90,37 @@
     return {
       icuAthleteId: id && id !== "0" ? id : "",
       icuApiKey: str(vault.INTERVALS_API_KEY) || str(localStorage.getItem("INTERVALS_API_KEY")),
-      geminiApiKey: str(vault.GEMINI_API_KEY) || str(localStorage.getItem("GEMINI_API_KEY"))
+      geminiApiKey: str(vault.GEMINI_API_KEY) || str(localStorage.getItem("GEMINI_API_KEY")),
+      llmModel: str(vault.LLM_MODEL) || str(localStorage.getItem("LLM_MODEL"))
     };
+  }
+
+  function writeGlobalVaultPatch(patch) {
+    let current = {};
+    try {
+      const raw = localStorage.getItem("GLOBAL_ATHLETE_VAULT_V1");
+      const parsed = raw ? JSON.parse(raw) : null;
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        for (const [k, v] of Object.entries(parsed)) {
+          if (k !== "__proto__" && k !== "constructor" && k !== "prototype") {
+            current[k] = v;
+          }
+        }
+      }
+    } catch (_) {}
+    const next = { ...current, updatedAt: new Date().toISOString() };
+    for (const key of ["INTERVALS_ATHLETE_ID", "INTERVALS_API_KEY", "GEMINI_API_KEY", "LLM_MODEL"]) {
+      if (Object.prototype.hasOwnProperty.call(patch, key)) {
+        const val = String(patch[key] ?? "").trim();
+        next[key] = val;
+        try {
+          localStorage.setItem(key, val);
+        } catch (_) {}
+      }
+    }
+    try {
+      localStorage.setItem("GLOBAL_ATHLETE_VAULT_V1", JSON.stringify(next));
+    } catch (_) {}
   }
 
   function resolveIcuCreds() {
@@ -108,6 +137,27 @@
     const localKey = (state.settings.geminiApiKey || "").trim();
     return localKey || readGlobalVaultFallback().geminiApiKey;
   }
+
+  function resolveGeminiModel() {
+    const fb = readGlobalVaultFallback();
+    return fb.llmModel || (state.settings.geminiModel || "").trim() || "gemini-4-hydrogen";
+  }
+
+  function syncFromGlobalVault() {
+    const fb = readGlobalVaultFallback();
+    if (fb.icuAthleteId) state.settings.icuAthleteId = fb.icuAthleteId;
+    if (fb.icuApiKey) state.settings.icuApiKey = fb.icuApiKey;
+    if (fb.geminiApiKey) state.settings.geminiApiKey = fb.geminiApiKey;
+    if (fb.llmModel) state.settings.geminiModel = fb.llmModel;
+  }
+
+  let availableGeminiModels = (window.GlycoAPIs?.GEMINI_FALLBACK_MODELS || [
+    "gemini-4-hydrogen",
+    "gemini-4-argon",
+    "gemini-3.8-flash",
+    "gemini-3-flash",
+    "gemini-2.5-flash"
+  ]).map((id) => ({ id, displayName: id }));
 
   let state = loadState();
   let mealMode = "express";
@@ -309,7 +359,7 @@
       const ctx = buildTelemetryContextForAI();
       const resp = await window.GlycoAPIs.askGeminiCoach(
         resolveGeminiKey(),
-        state.settings.geminiModel,
+        resolveGeminiModel(),
         question,
         ctx
       );
@@ -995,6 +1045,42 @@
     }
   }
 
+  function renderGeminiModelSelect(models, chosenModel) {
+    const sel = $("cfgGeminiModel");
+    if (!sel) return;
+    const list = Array.isArray(models) && models.length > 0 ? models : availableGeminiModels;
+    const options = list.map((m) => {
+      const opt = document.createElement("option");
+      opt.value = m.id;
+      opt.textContent = m.id;
+      return opt;
+    });
+    sel.replaceChildren(...options);
+    sel.value = chosenModel;
+  }
+
+  async function syncGeminiModels({ forceRefresh = false, notify = false } = {}) {
+    const btn = $("refreshGeminiModelsBtn");
+    if (btn) btn.disabled = true;
+    const key = ($("cfgGeminiKey")?.value || "").trim() || resolveGeminiKey();
+    try {
+      const models = await window.GlycoAPIs.fetchLiveGeminiModels(key, { forceRefresh });
+      availableGeminiModels = models;
+      const candidate = forceRefresh ? ($("cfgGeminiModel")?.value || resolveGeminiModel()) : resolveGeminiModel();
+      const chosen = window.GlycoAPIs.pickPreferredGeminiModel(models, candidate);
+      renderGeminiModelSelect(models, chosen);
+      if (chosen !== state.settings.geminiModel) {
+        state.settings.geminiModel = chosen;
+        saveState();
+      }
+      if (notify) {
+        toast(key ? `Modèles Gemini actualisés (${models.length}).` : "Clé Gemini absente — liste de secours chargée.", "moss");
+      }
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+
   /* ---------------- 05 // LABO GI & SYNC ---------------- */
   function renderLabo(evo) {
     const c = evo.corr;
@@ -1045,7 +1131,11 @@
     $("icuStatusBadge").className = `badge ${icuCreds.apiKey ? "badge-moss" : "badge-neutral"}`;
 
     $("cfgGeminiKey").value = geminiKey || "";
-    $("cfgGeminiModel").value = state.settings.geminiModel || "gemini-2.5-flash";
+    const activeModel = window.GlycoAPIs.pickPreferredGeminiModel(
+      availableGeminiModels,
+      resolveGeminiModel()
+    );
+    renderGeminiModelSelect(availableGeminiModels, activeModel);
     $("cfgStartDate").value = state.profile.startDate;
     $("cfgWeightKg").value = state.profile.weightKg;
     $("cfgBodyFat").value = state.profile.bodyFatPct;
@@ -1215,7 +1305,7 @@
           });
         }
         const est = await window.GlycoAPIs.estimateMealWithGemini(
-          resolveGeminiKey(), state.settings.geminiModel, desc, b64, mime
+          resolveGeminiKey(), resolveGeminiModel(), desc, b64, mime
         );
         setMealMode("quant");
         $("mealName").value = est.name || desc;
@@ -1437,9 +1527,13 @@
     $("saveIcuBtn").addEventListener("click", () => {
       state.settings.icuAthleteId = $("cfgIcuId").value.trim() || "0";
       state.settings.icuApiKey = $("cfgIcuKey").value.trim();
+      writeGlobalVaultPatch({
+        INTERVALS_ATHLETE_ID: state.settings.icuAthleteId,
+        INTERVALS_API_KEY: state.settings.icuApiKey
+      });
       saveState();
       renderAll();
-      toast("Identifiants Intervals.icu enregistrés localement.", "moss");
+      toast("Identifiants Intervals.icu enregistrés et synchronisés.", "moss");
     });
 
     $("testIcuBtn").addEventListener("click", async () => {
@@ -1541,16 +1635,24 @@
       }
     });
 
-    // Save Profile & Gemini
+    // Refresh & Save Profile + Gemini
+    $("refreshGeminiModelsBtn")?.addEventListener("click", () => {
+      syncGeminiModels({ forceRefresh: true, notify: true });
+    });
+
     $("saveProfileGeminiBtn").addEventListener("click", () => {
       state.settings.geminiApiKey = $("cfgGeminiKey").value.trim();
-      state.settings.geminiModel = $("cfgGeminiModel").value;
+      state.settings.geminiModel = $("cfgGeminiModel").value || "gemini-4-hydrogen";
       state.profile.startDate = $("cfgStartDate").value || todayKey();
       state.profile.weightKg = Number($("cfgWeightKg").value) || 70;
       state.profile.bodyFatPct = Number($("cfgBodyFat").value) || 10;
+      writeGlobalVaultPatch({
+        GEMINI_API_KEY: state.settings.geminiApiKey,
+        LLM_MODEL: state.settings.geminiModel
+      });
       saveState();
       renderAll();
-      toast("Profil athlète et clé Gemini enregistrés localement !", "moss");
+      toast("Profil athlète et configuration Gemini synchronisés !", "moss");
     });
 
     // GitHub Gist Private Sync (Pixel 7 <-> PC)
@@ -1602,7 +1704,14 @@
     });
 
     window.addEventListener("storage", (e) => {
-      if (e.key === "GLOBAL_ATHLETE_VAULT_V1" || e.key === "INTERVALS_API_KEY" || e.key === "GEMINI_API_KEY") {
+      if (
+        e.key === "GLOBAL_ATHLETE_VAULT_V1" ||
+        e.key === "INTERVALS_ATHLETE_ID" ||
+        e.key === "INTERVALS_API_KEY" ||
+        e.key === "GEMINI_API_KEY" ||
+        e.key === "LLM_MODEL"
+      ) {
+        syncFromGlobalVault();
         renderLabo(window.GlycoEvo.evaluateEvolution(state));
       }
     });
@@ -1629,4 +1738,5 @@
   /* ---------------- BOOT ---------------- */
   bindEvents();
   renderAll();
+  syncGeminiModels({ forceRefresh: false });
 })();

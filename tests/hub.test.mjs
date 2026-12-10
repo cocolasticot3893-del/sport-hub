@@ -16,7 +16,7 @@ import {
   readEcosystemLedger,
   updateReadinessFlags,
 } from "../shared/ecosystemLedger.js";
-import { VAULT_KEY } from "../shared/vault.js";
+import { VAULT_KEY, DEFAULT_VAULT, filterAndRankGeminiModels } from "../shared/vault.js";
 import {
   MIGRATION_SCHEMA_VERSION,
   exportMigrationBackupJson,
@@ -144,8 +144,8 @@ describe("sw.js & garde-fous Qualité/Sécurité", () => {
     assert.match(swSource, /caches\.delete\s*\(/);
   });
 
-  it("utilise CACHE_VERSION sport-hub-v8 et précache tous les assets existants sur disque (dont glycolab30)", () => {
-    assert.match(swSource, /const\s+CACHE_VERSION\s*=\s*"sport-hub-v8"\s*;/);
+  it("utilise CACHE_VERSION sport-hub-v9 et précache tous les assets existants sur disque (dont glycolab30)", () => {
+    assert.match(swSource, /const\s+CACHE_VERSION\s*=\s*"sport-hub-v9"\s*;/);
     const match = swSource.match(/const\s+PRECACHE_ASSETS\s*=\s*\[([\s\S]*?)\];/);
     assert.ok(match, "PRECACHE_ASSETS introuvable dans sw.js");
     const entries = [...match[1].matchAll(/"([^"]+)"/g)].map((m) => m[1]);
@@ -789,5 +789,80 @@ describe("physio-telemetry/debrief-ui.js — alias MacroDroid (?mode=debrief / ?
       bySource.frameSrc,
       "./modules/pilotage/physio-telemetry/index.html?source=garmin"
     );
+  });
+});
+
+describe("shared/vault.js — filtrage et classement futur-proof des modèles Gemini", () => {
+  it("utilise gemini-4-hydrogen par défaut et exclut les modèles non-texte tout en classant gemini-5-hydrogen devant gemini-4-hydrogen", () => {
+    assert.equal(DEFAULT_VAULT.LLM_MODEL, "gemini-4-hydrogen");
+
+    const rawModels = [
+      {
+        name: "models/gemini-2.5-flash",
+        displayName: "Gemini 2.5 Flash",
+        supportedGenerationMethods: ["generateContent"],
+      },
+      {
+        name: "models/gemini-4-hydrogen",
+        displayName: "Gemini 4 Hydrogen",
+        supportedGenerationMethods: ["generateContent"],
+      },
+      {
+        name: "models/gemini-4-hydrogen-preview",
+        displayName: "Gemini 4 Hydrogen",
+        supportedGenerationMethods: ["generateContent"],
+      },
+      {
+        name: "models/gemini-5-hydrogen",
+        displayName: "Gemini 5 Hydrogen",
+        supportedGenerationMethods: ["generateContent"],
+      },
+      {
+        name: "models/gemini-4-argon",
+        displayName: "Gemini 4 Argon",
+        supportedGenerationMethods: ["generateContent"],
+      },
+      {
+        name: "models/gemini-3.8-flash",
+        displayName: "Gemini 3.8 Flash",
+        supportedGenerationMethods: ["generateContent"],
+      },
+      {
+        name: "models/gemini-2.5-flash-image",
+        displayName: "Nano Banana",
+        supportedGenerationMethods: ["generateContent"],
+      },
+      {
+        name: "models/gemini-antigravity-pro",
+        displayName: "Gemini Antigravity",
+        supportedGenerationMethods: ["generateContent"],
+      },
+      {
+        name: "models/gemini-2.5-flash-preview-tts",
+        displayName: "Gemini 2.5 Flash TTS",
+        supportedGenerationMethods: ["generateContent"],
+      },
+      {
+        name: "models/deep-research-pro-preview-12-2025",
+        displayName: "Deep Research Pro",
+        supportedGenerationMethods: ["generateContent"],
+      },
+      {
+        name: "models/gemini-embedding-001",
+        displayName: "Gemini Embedding",
+        supportedGenerationMethods: ["embedContent"],
+      },
+    ];
+
+    const ranked = filterAndRankGeminiModels(rawModels);
+    const ids = ranked.map((m) => m.id);
+
+    assert.deepEqual(ids, [
+      "gemini-5-hydrogen",
+      "gemini-4-hydrogen",
+      "gemini-4-argon",
+      "gemini-3.8-flash",
+      "gemini-2.5-flash",
+    ]);
   });
 });

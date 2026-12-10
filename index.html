@@ -102,7 +102,11 @@
         </div>
         <div class="field">
           <label for="vLlmModel">Modèle LLM par défaut</label>
-          <input id="vLlmModel" name="LLM_MODEL" type="text" placeholder="gemini-3.5-flash" />
+          <div style="display:flex;gap:8px;align-items:center">
+            <input id="vLlmModel" name="LLM_MODEL" type="text" list="vLlmModelList" autocomplete="off" spellcheck="false" placeholder="gemini-4-hydrogen" style="flex:1;min-width:0" />
+            <datalist id="vLlmModelList"></datalist>
+            <button id="btnRefreshModels" type="button" class="btn btn-sm" title="Actualiser les modèles Gemini" aria-label="Actualiser les modèles Gemini">↻</button>
+          </div>
         </div>
         <div class="field">
           <label for="vDriveUrl">Webhook Google Drive (Apps Script HTTPS)</label>
