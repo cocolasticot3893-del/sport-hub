@@ -12,7 +12,7 @@ import {
   copySafeProperties,
   normalizePositiveNumber,
   createVault,
-} from "./vault.js";
+} from "../../../shared/vault.js";
 
 const GITHUB_PAGES_ORIGIN = "https://cocolasticot3893-del.github.io";
 

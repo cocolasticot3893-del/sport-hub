@@ -8,7 +8,7 @@ import {
   saveVault,
   downloadVaultJson,
   importVaultJson
-} from "./vault.js";
+} from "../../../shared/vault.js";
 import { fetchDayBundle } from "./intervals_client.js";
 import {
   formatSecondsHms,

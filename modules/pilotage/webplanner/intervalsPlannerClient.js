@@ -11,7 +11,7 @@ import { CLOUD_SYNC_SCHEMA, computeAthleteWeeklyFootprint } from "./storage.js";
 import {
   pullJsonSnapshotFromDrive,
   pushJsonSnapshotToDrive,
-} from "./driveSync.js";
+} from "../../../shared/driveSync.js";
 
 export const INTERVALS_BASE_URL = "https://intervals.icu/api/v1";
 export const WEBPLANNER_EXTERNAL_PREFIX = "webplanner:";

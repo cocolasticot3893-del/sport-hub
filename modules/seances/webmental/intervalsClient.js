@@ -9,8 +9,8 @@
  *   avec mise en file automatique dans `./outbox.js` en cas d'échec ou hors-ligne.
  */
 
-import { enqueueOutbox, flushOutbox } from "./outbox.js";
-import { loadVault } from "./vault.js";
+import { enqueueOutbox, flushOutbox } from "../../../shared/outbox.js";
+import { loadVault } from "../../../shared/vault.js";
 
 export const INTERVALS_BASE_URL = "https://intervals.icu/api/v1";
 

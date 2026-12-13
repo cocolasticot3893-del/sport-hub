@@ -44,8 +44,8 @@ import {
   saveTrainingBlueprint,
   saveWeeklyDraft,
 } from "./storage.js";
-import { createOutbox } from "./outbox.js";
-import { createDriveSync } from "./driveSync.js";
+import { createOutbox } from "../../../shared/outbox.js";
+import { createDriveSync } from "../../../shared/driveSync.js";
 import {
   buildFallbackHorizonSnapshot90d,
   computeCalendarDiff,

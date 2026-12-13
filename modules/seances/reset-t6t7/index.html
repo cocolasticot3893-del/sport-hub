@@ -857,6 +857,27 @@ function testNotification() {
   }
 }
 
+const LAST_NOTIF_STORAGE_KEY = 't6t7_last_notif_v1';
+
+function purgeLegacyNotifKeys() {
+  try {
+    const keysToRemove = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k && k.startsWith('notif_sent_')) {
+        keysToRemove.push(k);
+      }
+    }
+    for (const k of keysToRemove) {
+      localStorage.removeItem(k);
+    }
+  } catch (_) {
+    // Stockage restreint
+  }
+}
+
+purgeLegacyNotifKeys();
+
 // Vérification périodique tant que l'app est active ou réveillée
 setInterval(() => {
   if (Notification.permission !== 'granted') return;
@@ -865,12 +886,12 @@ setInterval(() => {
   const hhmm = String(now.getHours()).padStart(2, '0') + ':' + String(now.getMinutes()).padStart(2, '0');
   const today = todayISO();
   const doneToday = getLogs().some(l => l.date === today);
-  const sentKey = `notif_sent_${today}_${hhmm}`;
+  const slotToken = `${today}_${hhmm}`;
 
-  if (localStorage.getItem(sentKey)) return;
+  if (localStorage.getItem(LAST_NOTIF_STORAGE_KEY) === slotToken) return;
 
   if (hhmm === s.morningTime && !doneToday) {
-    localStorage.setItem(sentKey, '1');
+    localStorage.setItem(LAST_NOTIF_STORAGE_KEY, slotToken);
     navigator.serviceWorker.ready.then(reg => {
       reg.showNotification('Matin : Reset T6–T7 & Anneau Costal', {
         body: '20 min (ou Express 6 min) pour ouvrir la cage thoracique avant la journée.',
@@ -880,7 +901,7 @@ setInterval(() => {
   }
 
   if (s.eveningEnabled && hhmm === s.eveningTime && !doneToday) {
-    localStorage.setItem(sentKey, '1');
+    localStorage.setItem(LAST_NOTIF_STORAGE_KEY, slotToken);
     navigator.serviceWorker.ready.then(reg => {
       reg.showNotification('Rattrapage Soir : Reset T6–T7', {
         body: 'Séance du matin non validée : lève la ceinture sterno-costale avant le sommeil.',

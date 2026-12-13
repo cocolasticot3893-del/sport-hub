@@ -13,6 +13,8 @@ import { exportMigrationBackupJson, importMigrationBackup } from "./shared/migra
 import { validateDriveWebhookUrl } from "./shared/driveSync.js";
 import { readEcosystemLedger } from "./shared/ecosystemLedger.js";
 import { createHubBridge, HUB_EVENTS } from "./shared/hubBridge.js";
+import { migrateLegacyStorage } from "./shared/db.js";
+import { stripBom } from "./shared/dom.js";
 
 const FLAG_META = Object.freeze({
   sna: {
@@ -599,6 +601,60 @@ function populateVaultForm(vault) {
   els.vaultForm.elements.LLM_MODEL.value = String(vault.LLM_MODEL ?? "");
   els.vaultForm.elements.DRIVE_WEBHOOK_URL.value = String(vault.DRIVE_WEBHOOK_URL ?? "");
   els.vaultForm.elements.DRIVE_WEBHOOK_SECRET.value = String(vault.DRIVE_WEBHOOK_SECRET ?? "");
+  if (els.vaultForm.elements.sportCoreUrl) {
+    els.vaultForm.elements.sportCoreUrl.value = String(vault.sportCoreUrl ?? "");
+  }
+  if (els.vaultForm.elements.sportCoreToken) {
+    els.vaultForm.elements.sportCoreToken.value = String(vault.sportCoreToken ?? "");
+  }
+  if (els.vaultForm.elements.syncPassphrase) {
+    els.vaultForm.elements.syncPassphrase.value = String(vault.syncPassphrase ?? "");
+  }
+}
+
+const secretRevealTimers = new Map();
+
+function resetAllSecretReveals() {
+  for (const timer of secretRevealTimers.values()) {
+    clearTimeout(timer);
+  }
+  secretRevealTimers.clear();
+  if (!els.vaultForm) return;
+  for (const input of els.vaultForm.querySelectorAll(".secret-mask.is-revealed")) {
+    input.classList.remove("is-revealed");
+  }
+  for (const btn of els.vaultForm.querySelectorAll("[data-toggle-secret]")) {
+    btn.setAttribute("aria-pressed", "false");
+  }
+}
+
+function toggleTemporarySecretReveal(btn) {
+  const targetId = btn.getAttribute("data-toggle-secret");
+  if (!targetId) return;
+  const input = document.getElementById(targetId);
+  if (!input) return;
+
+  const isCurrentlyRevealed = input.classList.contains("is-revealed");
+  const existingTimer = secretRevealTimers.get(targetId);
+  if (existingTimer) {
+    clearTimeout(existingTimer);
+    secretRevealTimers.delete(targetId);
+  }
+
+  if (isCurrentlyRevealed) {
+    input.classList.remove("is-revealed");
+    btn.setAttribute("aria-pressed", "false");
+    return;
+  }
+
+  input.classList.add("is-revealed");
+  btn.setAttribute("aria-pressed", "true");
+  const timer = setTimeout(() => {
+    input.classList.remove("is-revealed");
+    btn.setAttribute("aria-pressed", "false");
+    secretRevealTimers.delete(targetId);
+  }, 10_000);
+  secretRevealTimers.set(targetId, timer);
 }
 
 function renderLlmModelOptions(models) {
@@ -654,6 +710,7 @@ function openSettingsModal() {
 }
 
 function closeSettingsModal() {
+  resetAllSecretReveals();
   els.settingsBackdrop.hidden = true;
 }
 
@@ -680,7 +737,11 @@ function handleVaultSubmit(event) {
     LLM_MODEL: llmModel,
     DRIVE_WEBHOOK_URL: driveUrl,
     DRIVE_WEBHOOK_SECRET: String(fd.get("DRIVE_WEBHOOK_SECRET") ?? "").trim(),
+    sportCoreUrl: String(fd.get("sportCoreUrl") ?? "").trim(),
+    sportCoreToken: String(fd.get("sportCoreToken") ?? "").trim(),
+    syncPassphrase: String(fd.get("syncPassphrase") ?? "").trim(),
   });
+  resetAllSecretReveals();
 
   state.bridge?.notifyVaultUpdated({ updatedBy: "shell" });
   updateStatusPill();
@@ -720,7 +781,7 @@ async function handleImportBackupFile(event) {
   const file = event.target?.files?.[0];
   if (!file) return;
   try {
-    const jsonText = await file.text();
+    const jsonText = stripBom(await file.text());
     const res = importMigrationBackup(jsonText, { bridge: state.bridge });
     populateVaultForm(loadVault());
     updateStatusPill();
@@ -758,6 +819,13 @@ function bindEvents() {
   els.btnImportBackup.addEventListener("click", handleImportBackupClick);
   els.importBackupInput.addEventListener("change", handleImportBackupFile);
   els.vaultForm.addEventListener("submit", handleVaultSubmit);
+  els.vaultForm.addEventListener("click", (ev) => {
+    const toggleBtn =
+      ev.target instanceof Element ? ev.target.closest("[data-toggle-secret]") : null;
+    if (toggleBtn) {
+      toggleTemporarySecretReveal(toggleBtn);
+    }
+  });
   els.settingsBackdrop.addEventListener("click", (ev) => {
     if (ev.target === els.settingsBackdrop) closeSettingsModal();
   });
@@ -773,6 +841,7 @@ async function bootstrap() {
   initDomRefs();
   registerRootServiceWorker();
   bindEvents();
+  migrateLegacyStorage().catch(() => {});
 
   state.bridge = createHubBridge({ source: "shell" });
   state.bridge.subscribe((msg) => {

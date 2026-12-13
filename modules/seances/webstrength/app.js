@@ -12,6 +12,7 @@ import {
 import {
   CATALOG,
   CUSTOM_TEMPLATES,
+  DEFAULT_EQUIPMENT_PROFILE,
   DIRECTORY_CATEGORIES,
   DIRECTORY_EQUIPMENTS,
   EQUIPMENT_KEYS,
@@ -40,9 +41,9 @@ import {
   updateDraftExercise,
 } from "./directoryBuilder.js";
 import {
-  pushCustomExercisesToDrive,
-  validateDriveWebhookUrl,
-} from "./driveSync.js";
+  pushCustomExercisesToDrive as sharedPushCustomExercisesToDrive,
+  validateDriveWebhookUrl as sharedValidateDriveWebhookUrl,
+} from "../../../shared/driveSync.js";
 import {
   buildManualActivityPayload,
   calculateSessionMetrics,
@@ -62,18 +63,45 @@ import {
   postManualActivity,
 } from "./intervalsClient.js";
 import { buildFreeSessionPlan, parseMarkdownOffline } from "./mdParser.js";
-import {
+import { createOutbox } from "../../../shared/outbox.js";
+import { sanitizeAndImportSvg } from "./svgHelper.js";
+import { createVault } from "../../../shared/vault.js";
+
+const {
   flushOutbox,
   getOutboxCount,
   enqueueActivity,
-} from "./outbox.js";
-import { sanitizeAndImportSvg } from "./svgHelper.js";
-import {
+} = createOutbox({
+  dbName: "webstrength_db_v1",
+  fallbackStorageKey: "WEBSTRENGTH_OUTBOX_FALLBACK_V1",
+});
+
+const {
   exportVaultJson,
   importVaultJson,
   loadVault,
   saveVault,
-} from "./vault.js";
+} = createVault({
+  defaults: {
+    EQUIPMENT_PROFILE: DEFAULT_EQUIPMENT_PROFILE,
+  },
+  normalizers: {
+    EQUIPMENT_PROFILE: (val) => normalizeEquipmentProfile(val),
+  },
+});
+
+function validateDriveWebhookUrl(url) {
+  return sharedValidateDriveWebhookUrl(url, { requireAppsScript: false });
+}
+
+function pushCustomExercisesToDrive(opts = {}) {
+  return sharedPushCustomExercisesToDrive({
+    app: "webstrength",
+    filenamePrefix: "webstrength_custom_exercises",
+    requireAppsScript: false,
+    ...opts,
+  });
+}
 
 const BLOCK_TITLES = Object.freeze({
   1: "Bloc 1 : Activation & Biotenségrité",

@@ -20,6 +20,8 @@ export const DEFAULT_SECRET_KEYS = Object.freeze([
   "GEMINI_API_KEY",
   "DRIVE_WEBHOOK_URL",
   "DRIVE_WEBHOOK_SECRET",
+  "sportCoreToken",
+  "syncPassphrase",
 ]);
 
 export const DEFAULT_VAULT = Object.freeze({
@@ -29,8 +31,34 @@ export const DEFAULT_VAULT = Object.freeze({
   LLM_MODEL: "gemini-4-hydrogen",
   DRIVE_WEBHOOK_URL: "",
   DRIVE_WEBHOOK_SECRET: "",
+  sportCoreUrl: "",
+  sportCoreToken: "",
+  syncPassphrase: "",
+  CP_WATTS: 400,
+  W_PRIME_J: 25000,
   updatedAt: null,
 });
+
+const RETIRED_GEMINI_MODELS = new Set([
+  "gemini-1.5-flash",
+  "gemini-1.5-pro",
+  "gemini-2.0-flash",
+]);
+
+function normalizeLlmModelId(candidate, fallbackModel = DEFAULT_VAULT.LLM_MODEL) {
+  const cleanFallback =
+    typeof fallbackModel === "string" && fallbackModel.trim() && fallbackModel.trim() !== "auto"
+      ? fallbackModel.trim().replace(/^models\//, "")
+      : DEFAULT_VAULT.LLM_MODEL;
+  if (typeof candidate !== "string") {
+    return cleanFallback;
+  }
+  const cleaned = candidate.trim().replace(/^models\//, "");
+  if (!cleaned || cleaned === "auto" || RETIRED_GEMINI_MODELS.has(cleaned.toLowerCase())) {
+    return cleanFallback;
+  }
+  return cleaned;
+}
 
 const DANGEROUS_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 const MAX_SAFE_COPY_DEPTH = 64;
@@ -292,6 +320,11 @@ export function createVault({
       merged[key] = normalizeString(candidate, fallbackVal);
     }
 
+    merged.LLM_MODEL = normalizeLlmModelId(
+      merged.LLM_MODEL ?? flatFallback.LLM_MODEL,
+      String(effectiveDefaults.LLM_MODEL ?? DEFAULT_VAULT.LLM_MODEL)
+    );
+
     merged.DRIVE_WEBHOOK_URL = normalizeString(
       merged.DRIVE_WEBHOOK_URL,
       String(effectiveDefaults.DRIVE_WEBHOOK_URL ?? "")
@@ -299,6 +332,30 @@ export function createVault({
     merged.DRIVE_WEBHOOK_SECRET = normalizeString(
       merged.DRIVE_WEBHOOK_SECRET,
       String(effectiveDefaults.DRIVE_WEBHOOK_SECRET ?? "")
+    );
+    merged.sportCoreUrl = normalizeString(
+      merged.sportCoreUrl,
+      String(effectiveDefaults.sportCoreUrl ?? "")
+    );
+    merged.sportCoreToken = normalizeString(
+      merged.sportCoreToken,
+      String(effectiveDefaults.sportCoreToken ?? "")
+    );
+    merged.syncPassphrase = normalizeString(
+      merged.syncPassphrase,
+      String(effectiveDefaults.syncPassphrase ?? "")
+    );
+    merged.CP_WATTS = normalizePositiveNumber(
+      merged.CP_WATTS,
+      Number(effectiveDefaults.CP_WATTS) || 400,
+      50,
+      1000
+    );
+    merged.W_PRIME_J = normalizePositiveNumber(
+      merged.W_PRIME_J,
+      Number(effectiveDefaults.W_PRIME_J) || 25000,
+      2000,
+      60000
     );
 
     for (const [key, defaultVal] of Object.entries(safeAppDefaults)) {
@@ -327,45 +384,65 @@ export function createVault({
     return merged;
   }
 
-  /**
-   * Charge le coffre-fort en préservant les clés tierces et en synchronisant les clés plates.
-   * @returns {Record<string, unknown>}
-   */
-  function loadVault(storageImpl = null) {
-    const existing = parseVaultObject(safeGetItem(effectiveVaultKey, storageImpl));
-    /** @type {Record<string, unknown>} */
+  function readFlatValues(storageImpl = null) {
+    /** @type {Record<string, string>} */
     const flatValues = {};
-
     for (const key of effectiveFlatKeys) {
       const val = safeGetItem(key, storageImpl);
       if (typeof val === "string" && val.trim().length > 0) {
         flatValues[key] = val.trim();
       }
     }
+    return flatValues;
+  }
 
+  /**
+   * Charge le coffre-fort en préservant les clés tierces et en synchronisant les clés plates.
+   * @param {Storage | null} [storageImpl=null]
+   * @returns {Record<string, unknown>}
+   */
+  function loadVault(storageImpl = null) {
+    const existing = parseVaultObject(safeGetItem(effectiveVaultKey, storageImpl));
+    const flatValues = readFlatValues(storageImpl);
     return normalizeVaultRecord(existing, flatValues);
   }
 
   /**
-   * Sauvegarde un patch dans le coffre-fort en préservant toutes les clés tierces
-   * et en synchronisant `FLAT_KEYS`.
+   * Sauvegarde atomiquement un patch dans `GLOBAL_ATHLETE_VAULT_V1` et `FLAT_KEYS`
+   * en préservant toutes les clés tierces et en empêchant tout écrasement accidentel de `LLM_MODEL`.
    * @param {Record<string, unknown>} [patch={}]
    * @param {Storage | null} [storageImpl=null]
    * @returns {Record<string, unknown>}
    */
   function saveVault(patch = {}, storageImpl = null) {
-    const current = parseVaultObject(safeGetItem(effectiveVaultKey, storageImpl));
+    const rawCurrent = parseVaultObject(safeGetItem(effectiveVaultKey, storageImpl));
+    const flatValues = readFlatValues(storageImpl);
+    const current = normalizeVaultRecord(rawCurrent, flatValues);
     const incoming = copySafeProperties(patch);
 
+    if (
+      "LLM_MODEL" in incoming &&
+      (incoming.LLM_MODEL === null ||
+        incoming.LLM_MODEL === undefined ||
+        String(incoming.LLM_MODEL).trim() === "" ||
+        String(incoming.LLM_MODEL).trim() === "auto")
+    ) {
+      delete incoming.LLM_MODEL;
+    }
+
+    const nextRev = (Number(rawCurrent.rev) > 0 ? Math.floor(Number(rawCurrent.rev)) : 0) + 1;
     const combined = {
+      ...rawCurrent,
       ...current,
       ...incoming,
+      rev: nextRev,
       updatedAt: new Date().toISOString(),
     };
 
-    const normalized = normalizeVaultRecord(combined);
-    safeSetItem(effectiveVaultKey, JSON.stringify(normalized), storageImpl);
+    const normalized = normalizeVaultRecord(combined, flatValues);
+    normalized.rev = nextRev;
 
+    safeSetItem(effectiveVaultKey, JSON.stringify(normalized), storageImpl);
     for (const key of effectiveFlatKeys) {
       safeSetItem(key, String(normalized[key] ?? ""), storageImpl);
     }
@@ -431,16 +508,54 @@ export function createVault({
   }
 
   /**
+   * Déclenche le téléchargement navigateur d'un export JSON du coffre-fort.
+   * @param {object} [options]
+   * @param {boolean} [options.includeSecrets]
+   * @param {string} [options.filename="global-athlete-vault.json"]
+   */
+  function downloadVaultJson(options = {}) {
+    const json = exportVaultJson(options);
+    if (
+      typeof document === "undefined" ||
+      typeof Blob === "undefined" ||
+      typeof URL === "undefined"
+    ) {
+      return json;
+    }
+    const filename =
+      typeof options.filename === "string" && options.filename.trim()
+        ? options.filename.trim()
+        : "global-athlete-vault.json";
+    const blob = new Blob([json], { type: "application/json;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = filename;
+    anchor.style.display = "none";
+    document.body.appendChild(anchor);
+    anchor.click();
+    document.body.removeChild(anchor);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    return json;
+  }
+
+  /**
    * Importe un JSON de coffre-fort, le fusionne avec les clés tierces existantes et persiste.
    * @param {string} jsonText
+   * @param {Storage | null} [storageImpl=null]
    * @returns {Record<string, unknown>}
    */
-  function importVaultJson(jsonText) {
-    if (typeof jsonText !== "string" || jsonText.trim().length === 0) {
+  function importVaultJson(jsonText, storageImpl = null) {
+    if (typeof jsonText !== "string") {
+      throw new Error("Le JSON du coffre-fort est vide.");
+    }
+    const cleanText =
+      jsonText.charCodeAt(0) === 0xfeff ? jsonText.slice(1).trim() : jsonText.trim();
+    if (cleanText.length === 0) {
       throw new Error("Le JSON du coffre-fort est vide.");
     }
 
-    if (jsonText.length > 65536) {
+    if (cleanText.length > 65536) {
       throw new Error(
         "Le JSON du coffre-fort dépasse la taille maximale autorisée (65536 caractères)."
       );
@@ -448,7 +563,7 @@ export function createVault({
 
     let parsed;
     try {
-      parsed = JSON.parse(jsonText);
+      parsed = JSON.parse(cleanText);
     } catch (err) {
       throw new Error(`JSON de coffre-fort invalide : ${err.message}`);
     }
@@ -457,7 +572,14 @@ export function createVault({
       throw new Error("Le coffre-fort importé doit être un objet JSON valide.");
     }
 
-    return saveVault(parsed);
+    const source =
+      parsed[effectiveVaultKey] &&
+      typeof parsed[effectiveVaultKey] === "object" &&
+      !Array.isArray(parsed[effectiveVaultKey])
+        ? parsed[effectiveVaultKey]
+        : parsed;
+
+    return saveVault(/** @type {Record<string, unknown>} */ (source), storageImpl);
   }
 
   return {
@@ -468,6 +590,7 @@ export function createVault({
     saveVault,
     resetVault,
     exportVaultJson,
+    downloadVaultJson,
     importVaultJson,
   };
 }
@@ -478,6 +601,7 @@ export const loadVault = defaultVault.loadVault;
 export const saveVault = defaultVault.saveVault;
 export const resetVault = defaultVault.resetVault;
 export const exportVaultJson = defaultVault.exportVaultJson;
+export const downloadVaultJson = defaultVault.downloadVaultJson;
 export const importVaultJson = defaultVault.importVaultJson;
 
 export const GEMINI_MODELS_CACHE_KEY = "SPORT_HUB_GEMINI_MODELS_V1";

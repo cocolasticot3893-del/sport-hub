@@ -674,7 +674,59 @@ body {
 }
 
 /* Masquage visuel des cles API non-login (evite capture Google Password Manager) */
-.secret-mask { -webkit-text-security: disc; }
+.secret-mask {
+  -webkit-text-security: disc;
+}
+
+.secret-mask.is-revealed {
+  -webkit-text-security: none;
+}
+
+.input-inline-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.input-inline-row input {
+  flex: 1;
+  min-width: 0;
+}
+
+.btn-secret-eye {
+  flex: 0 0 auto;
+  min-width: 34px;
+  padding: 6px 8px;
+}
+
+.btn-secret-eye[aria-pressed="true"] {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.advanced-vault-box {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 8px 12px;
+  background: color-mix(in srgb, var(--panel) 55%, transparent);
+}
+
+.advanced-vault-box summary {
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+  user-select: none;
+}
+
+.advanced-vault-box[open] summary {
+  margin-bottom: 10px;
+  color: var(--text);
+}
+
+.advanced-vault-box .field + .field {
+  margin-top: 8px;
+}
 
 @media (max-width: 768px) {
   .hub-header-inner {

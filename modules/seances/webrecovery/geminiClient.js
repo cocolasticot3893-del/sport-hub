@@ -17,7 +17,7 @@ import {
   generateFallbackSession,
   sanitizeCueText,
 } from "./fallbackGenerator.js";
-import { loadVault, saveVault } from "./vault.js";
+import { loadVault, saveVault } from "../../../shared/vault.js";
 
 const ALLOWED_PROMPT_ACTIVITY_TYPES = new Set([
   "strength",

@@ -45,9 +45,9 @@ import {
   resetVault,
   DEFAULT_VAULT,
   copySafeProperties,
-} from "./vault.js";
-import { countOutbox } from "./outbox.js";
-import { pushCustomExercisesToDrive } from "./driveSync.js";
+} from "../../../shared/vault.js";
+import { countOutbox } from "../../../shared/outbox.js";
+import { pushCustomExercisesToDrive } from "../../../shared/driveSync.js";
 
 const STATE_KEY = "WEBMENTAL_STATE_V1";
 const SVG_NS = "http://www.w3.org/2000/svg";

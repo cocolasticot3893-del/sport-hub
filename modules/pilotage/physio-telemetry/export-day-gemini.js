@@ -4,7 +4,7 @@
  * Zero dependance externe, compatible navigateur mobile (Pixel 7) et tests Node ESM.
  */
 
-import { loadVault } from "./vault.js";
+import { loadVault } from "../../../shared/vault.js";
 import { resolveIntervalsBaseUrl, buildBasicAuthHeader } from "./debrief-sync.js";
 
 const PROXY_URL_STORAGE_KEY = "PHYSIOPULSE_INTERVALS_PROXY_URL";

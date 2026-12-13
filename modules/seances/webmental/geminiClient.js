@@ -15,7 +15,7 @@ import {
   enforceSymbolicConstraints,
   generateFallbackCoaching,
 } from "./fallbackGenerator.js";
-import { loadVault, saveVault } from "./vault.js";
+import { loadVault, saveVault } from "../../../shared/vault.js";
 
 export const GEMINI_BASE_URL =
   "https://generativelanguage.googleapis.com/v1beta/models";

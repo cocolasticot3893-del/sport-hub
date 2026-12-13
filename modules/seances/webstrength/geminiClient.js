@@ -26,7 +26,7 @@ import {
   buildFallbackParametricSvg,
   sanitizeSvgMarkup,
 } from "./svgHelper.js";
-import { saveVault } from "./vault.js";
+import { saveVault } from "../../../shared/vault.js";
 
 export const GEMINI_BASE_URL =
   "https://generativelanguage.googleapis.com/v1beta/models";

@@ -1644,7 +1644,49 @@
     }
   ];
 
-  let customWorkouts = JSON.parse(localStorage.getItem(STORAGE_WORKOUTS) || '[]');
+  const WORKOUT_ID_RE = /^[a-zA-Z0-9_-]{1,48}$/;
+
+  function isValidWorkoutId(id) {
+    return typeof id === 'string' && WORKOUT_ID_RE.test(id);
+  }
+
+  function sanitizeImportedWorkout(raw, idx) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+      throw new Error(`Séance #${idx + 1} invalide.`);
+    }
+    for (const badKey of ['__proto__', 'constructor', 'prototype']) {
+      if (Object.prototype.hasOwnProperty.call(raw, badKey)) {
+        throw new Error(`Clé interdite détectée (${badKey}).`);
+      }
+    }
+    const id = typeof raw.id === 'string' ? raw.id.trim() : '';
+    if (!isValidWorkoutId(id)) {
+      throw new Error(`Identifiant de séance invalide à l'index ${idx} (attendu ^[a-zA-Z0-9_-]{1,48}$).`);
+    }
+    const allowedModes = new Set(['standard', 'progressive', 'multiblock']);
+    const mode = allowedModes.has(raw.mode) ? raw.mode : 'standard';
+    const cfg = raw.config && typeof raw.config === 'object' && !Array.isArray(raw.config) ? raw.config : {};
+    return {
+      id,
+      name: String(raw.name || `Séance ${idx + 1}`).slice(0, 120),
+      desc: typeof raw.desc === 'string' ? raw.desc.slice(0, 280) : '',
+      mode,
+      config: cfg
+    };
+  }
+
+  function loadStoredCustomWorkouts() {
+    try {
+      const raw = (localStorage.getItem(STORAGE_WORKOUTS) || '[]').replace(/^\uFEFF/, '');
+      const parsed = JSON.parse(raw);
+      if (!Array.isArray(parsed)) return [];
+      return parsed.filter(w => w && typeof w === 'object' && isValidWorkoutId(w.id));
+    } catch (_) {
+      return [];
+    }
+  }
+
+  let customWorkouts = loadStoredCustomWorkouts();
   let quickState = JSON.parse(localStorage.getItem(STORAGE_QUICK) || '{"work":20,"rest":10,"rounds":8}');
   let settings = Object.assign({
     sound: true,
@@ -1928,6 +1970,9 @@
   }
 
   function renderWorkoutCardHTML(w, isCustom) {
+    if (!isValidWorkoutId(w.id)) return '';
+    const safeId = escapeHTML(w.id);
+    const customFlag = isCustom ? '1' : '0';
     const steps = compileWorkout(w);
     const stats = getTimelineStats(steps);
     const tagMap = {
@@ -1951,12 +1996,12 @@
         </div>
         ${buildSparkBarsHTML(steps)}
         <div class="wc-actions">
-          <button class="btn btn-play" onclick="startSavedWorkout('${w.id}', ${isCustom})">▶ Démarrer</button>
-          <button class="icon-btn" onclick="loadIntoBuilder('${w.id}', ${isCustom})" title="Modifier / Dupliquer">
+          <button type="button" class="btn btn-play" data-workout-action="start" data-workout-id="${safeId}" data-is-custom="${customFlag}">▶ Démarrer</button>
+          <button type="button" class="icon-btn" data-workout-action="edit" data-workout-id="${safeId}" data-is-custom="${customFlag}" title="Modifier / Dupliquer">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
           </button>
           ${isCustom ? `
-          <button class="icon-btn danger" onclick="deleteCustomWorkout('${w.id}')" title="Supprimer">
+          <button type="button" class="icon-btn danger" data-workout-action="delete" data-workout-id="${safeId}" data-is-custom="1" title="Supprimer">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>
           </button>` : ''}
         </div>
@@ -2059,28 +2104,29 @@
   function renderMultiBlocks() {
     const container = document.getElementById('blocks-container');
     container.innerHTML = multiDraft.map((blk, idx) => {
+      const safeIdx = Number(idx);
       if (blk.kind === 'single') {
         return `
           <div class="block-item">
             <div class="block-head">
-              <select class="block-type-select" onchange="updateBlock(${idx}, 'phase', this.value)">
+              <select class="block-type-select" data-block-change="phase" data-block-idx="${safeIdx}">
                 <option value="prep" ${blk.phase === 'prep' ? 'selected' : ''}>🟡 Préparation</option>
                 <option value="work" ${blk.phase === 'work' ? 'selected' : ''}>🔴 Effort continu</option>
                 <option value="cycle" ${blk.phase === 'cycle' ? 'selected' : ''}>🔵 Pause / Transition</option>
                 <option value="cool" ${blk.phase === 'cool' ? 'selected' : ''}>🟣 Retour au calme</option>
               </select>
               <div class="block-tools">
-                <button class="btn-tiny" onclick="moveBlock(${idx}, -1)">↑</button>
-                <button class="btn-tiny" onclick="moveBlock(${idx}, 1)">↓</button>
-                <button class="btn-tiny" style="color:var(--c-work)" onclick="removeBlock(${idx})">✕</button>
+                <button type="button" class="btn-tiny" data-block-action="move" data-block-idx="${safeIdx}" data-block-delta="-1">↑</button>
+                <button type="button" class="btn-tiny" data-block-action="move" data-block-idx="${safeIdx}" data-block-delta="1">↓</button>
+                <button type="button" class="btn-tiny" style="color:var(--c-work)" data-block-action="remove" data-block-idx="${safeIdx}">✕</button>
               </div>
             </div>
             <div style="display:flex;gap:8px;align-items:center">
-              <input type="text" class="text-input" style="padding:8px 10px;font-size:0.85rem" value="${escapeHTML(blk.label)}" onchange="updateBlock(${idx}, 'label', this.value)" placeholder="Libellé" />
+              <input type="text" class="text-input" style="padding:8px 10px;font-size:0.85rem" value="${escapeHTML(blk.label)}" data-block-change="label" data-block-idx="${safeIdx}" placeholder="Libellé" />
               <div class="block-param" style="min-width:130px">
-                <button class="btn-tiny" onclick="stepBlock(${idx}, 'duration', -5)">−</button>
+                <button type="button" class="btn-tiny" data-block-action="step" data-block-idx="${safeIdx}" data-block-field="duration" data-block-delta="-5">−</button>
                 <strong style="font-variant-numeric:tabular-nums">${formatSecShort(blk.duration)}</strong>
-                <button class="btn-tiny" onclick="stepBlock(${idx}, 'duration', 5)">+</button>
+                <button type="button" class="btn-tiny" data-block-action="step" data-block-idx="${safeIdx}" data-block-field="duration" data-block-delta="5">+</button>
               </div>
             </div>
           </div>
@@ -2089,45 +2135,45 @@
         return `
           <div class="block-item">
             <div class="block-head">
-              <input type="text" class="text-input" style="padding:6px 10px;font-size:0.86rem" value="${escapeHTML(blk.label)}" onchange="updateBlock(${idx}, 'label', this.value)" placeholder="Nom du bloc" />
+              <input type="text" class="text-input" style="padding:6px 10px;font-size:0.86rem" value="${escapeHTML(blk.label)}" data-block-change="label" data-block-idx="${safeIdx}" placeholder="Nom du bloc" />
               <div class="block-tools">
-                <button class="btn-tiny" onclick="moveBlock(${idx}, -1)">↑</button>
-                <button class="btn-tiny" onclick="moveBlock(${idx}, 1)">↓</button>
-                <button class="btn-tiny" onclick="duplicateBlock(${idx})">⧉</button>
-                <button class="btn-tiny" style="color:var(--c-work)" onclick="removeBlock(${idx})">✕</button>
+                <button type="button" class="btn-tiny" data-block-action="move" data-block-idx="${safeIdx}" data-block-delta="-1">↑</button>
+                <button type="button" class="btn-tiny" data-block-action="move" data-block-idx="${safeIdx}" data-block-delta="1">↓</button>
+                <button type="button" class="btn-tiny" data-block-action="duplicate" data-block-idx="${safeIdx}">⧉</button>
+                <button type="button" class="btn-tiny" style="color:var(--c-work)" data-block-action="remove" data-block-idx="${safeIdx}">✕</button>
               </div>
             </div>
             <div class="block-grid">
               <div class="block-param">
                 <span>Séries</span>
                 <div style="display:flex;align-items:center;gap:6px">
-                  <button class="btn-tiny" onclick="stepBlock(${idx}, 'rounds', -1)">−</button>
+                  <button type="button" class="btn-tiny" data-block-action="step" data-block-idx="${safeIdx}" data-block-field="rounds" data-block-delta="-1">−</button>
                   <strong>${blk.rounds}</strong>
-                  <button class="btn-tiny" onclick="stepBlock(${idx}, 'rounds', 1)">+</button>
+                  <button type="button" class="btn-tiny" data-block-action="step" data-block-idx="${safeIdx}" data-block-field="rounds" data-block-delta="1">+</button>
                 </div>
               </div>
               <div class="block-param">
                 <span>Effort</span>
                 <div style="display:flex;align-items:center;gap:6px">
-                  <button class="btn-tiny" onclick="stepBlock(${idx}, 'work', -5)">−</button>
+                  <button type="button" class="btn-tiny" data-block-action="step" data-block-idx="${safeIdx}" data-block-field="work" data-block-delta="-5">−</button>
                   <strong>${formatSecShort(blk.work)}</strong>
-                  <button class="btn-tiny" onclick="stepBlock(${idx}, 'work', 5)">+</button>
+                  <button type="button" class="btn-tiny" data-block-action="step" data-block-idx="${safeIdx}" data-block-field="work" data-block-delta="5">+</button>
                 </div>
               </div>
               <div class="block-param">
                 <span>Repos</span>
                 <div style="display:flex;align-items:center;gap:6px">
-                  <button class="btn-tiny" onclick="stepBlock(${idx}, 'rest', -5)">−</button>
+                  <button type="button" class="btn-tiny" data-block-action="step" data-block-idx="${safeIdx}" data-block-field="rest" data-block-delta="-5">−</button>
                   <strong>${formatSecShort(blk.rest)}</strong>
-                  <button class="btn-tiny" onclick="stepBlock(${idx}, 'rest', 5)">+</button>
+                  <button type="button" class="btn-tiny" data-block-action="step" data-block-idx="${safeIdx}" data-block-field="rest" data-block-delta="5">+</button>
                 </div>
               </div>
               <div class="block-param">
                 <span>Incr. Effort</span>
                 <div style="display:flex;align-items:center;gap:6px">
-                  <button class="btn-tiny" onclick="stepBlock(${idx}, 'workInc', -5)">−</button>
+                  <button type="button" class="btn-tiny" data-block-action="step" data-block-idx="${safeIdx}" data-block-field="workInc" data-block-delta="-5">−</button>
                   <strong>${formatSignedSec(blk.workInc || 0)}</strong>
-                  <button class="btn-tiny" onclick="stepBlock(${idx}, 'workInc', 5)">+</button>
+                  <button type="button" class="btn-tiny" data-block-action="step" data-block-idx="${safeIdx}" data-block-field="workInc" data-block-delta="5">+</button>
                 </div>
               </div>
             </div>
@@ -2646,22 +2692,78 @@
     const reader = new FileReader();
     reader.onload = (e) => {
       try {
-        const data = JSON.parse(e.target.result);
-        if (Array.isArray(data.workouts)) {
-          customWorkouts = data.workouts;
-          localStorage.setItem(STORAGE_WORKOUTS, JSON.stringify(customWorkouts));
-          renderWorkoutLists();
-          showToast(`${customWorkouts.length} séance(s) importée(s)`);
+        const cleanText = String(e.target.result || '').replace(/^\uFEFF/, '').trim();
+        const data = JSON.parse(cleanText);
+        if (!data || typeof data !== 'object' || Array.isArray(data) || !Array.isArray(data.workouts)) {
+          showToast('Format JSON invalide : tableau workouts requis');
+          return;
         }
-      } catch (_) {
-        showToast('Fichier JSON invalide');
+        const validated = data.workouts.map((w, idx) => sanitizeImportedWorkout(w, idx));
+        customWorkouts = validated;
+        localStorage.setItem(STORAGE_WORKOUTS, JSON.stringify(customWorkouts));
+        renderWorkoutLists();
+        showToast(`${customWorkouts.length} séance(s) importée(s)`);
+      } catch (err) {
+        showToast(err && err.message ? err.message : 'Fichier JSON invalide');
       }
     };
     reader.readAsText(file);
     event.target.value = '';
   }
 
+  function bindDelegatedWorkoutEvents() {
+    for (const listId of ['preset-list', 'custom-list']) {
+      const container = document.getElementById(listId);
+      if (!container) continue;
+      container.addEventListener('click', (ev) => {
+        const btn = ev.target && ev.target.closest ? ev.target.closest('[data-workout-action]') : null;
+        if (!btn) return;
+        const id = btn.getAttribute('data-workout-id') || '';
+        if (!isValidWorkoutId(id)) return;
+        const isCustom = btn.getAttribute('data-is-custom') === '1';
+        const action = btn.getAttribute('data-workout-action');
+        if (action === 'start') startSavedWorkout(id, isCustom);
+        else if (action === 'edit') loadIntoBuilder(id, isCustom);
+        else if (action === 'delete' && isCustom) deleteCustomWorkout(id);
+      });
+    }
+
+    const blocksContainer = document.getElementById('blocks-container');
+    if (blocksContainer) {
+      blocksContainer.addEventListener('click', (ev) => {
+        const btn = ev.target && ev.target.closest ? ev.target.closest('[data-block-action]') : null;
+        if (!btn) return;
+        const idx = Number(btn.getAttribute('data-block-idx'));
+        if (!Number.isInteger(idx) || idx < 0 || idx >= multiDraft.length) return;
+        const action = btn.getAttribute('data-block-action');
+        if (action === 'move') {
+          moveBlock(idx, Number(btn.getAttribute('data-block-delta')) || 0);
+        } else if (action === 'remove') {
+          removeBlock(idx);
+        } else if (action === 'duplicate') {
+          duplicateBlock(idx);
+        } else if (action === 'step') {
+          const field = btn.getAttribute('data-block-field') || '';
+          const delta = Number(btn.getAttribute('data-block-delta')) || 0;
+          if (field) stepBlock(idx, field, delta);
+        }
+      });
+
+      blocksContainer.addEventListener('change', (ev) => {
+        const ctrl = ev.target && ev.target.closest ? ev.target.closest('[data-block-change]') : null;
+        if (!ctrl) return;
+        const idx = Number(ctrl.getAttribute('data-block-idx'));
+        if (!Number.isInteger(idx) || idx < 0 || idx >= multiDraft.length) return;
+        const field = ctrl.getAttribute('data-block-change') || '';
+        if (field === 'phase' || field === 'label') {
+          updateBlock(idx, field, ctrl.value);
+        }
+      });
+    }
+  }
+
   /* ================= INITIALISATION ================= */
+  bindDelegatedWorkoutEvents();
   renderQuickTimer();
   renderWorkoutLists();
   syncBuilderUI();

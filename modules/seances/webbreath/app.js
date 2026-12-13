@@ -8,6 +8,7 @@ import {
   BODYWEIGHT,
   CATALOG,
   CATEGORIES,
+  DEFAULT_EQUIPMENT_PROFILE,
   EQUIPMENT_KEYS,
   getCatalogExercise,
   normalizeEquipmentProfile,
@@ -18,7 +19,7 @@ import {
   mountSafeSvg,
   renderCatalogDirectory,
 } from "./directoryBuilder.js";
-import { pushCustomExercisesToDrive } from "./driveSync.js";
+import { pushCustomExercisesToDrive as sharedPushCustomExercisesToDrive } from "../../../shared/driveSync.js";
 import {
   buildSessionMarkdownAndPayload,
   computeSessionMetrics,
@@ -38,7 +39,7 @@ import {
 } from "./intervalsClient.js";
 import { parseK5Csv } from "./k5Parser.js";
 import { buildFreeSessionPlan } from "./mdParser.js";
-import { countOutbox, enqueueOutbox, flushOutbox } from "./outbox.js";
+import { createOutbox } from "../../../shared/outbox.js";
 import {
   ECOSYSTEM_LEDGER_KEY,
   readEcosystemLedger,
@@ -52,12 +53,43 @@ import {
   parseTymewearCsv,
 } from "./telemetryFusion.js";
 import {
+  createVault,
+  normalizePositiveNumber,
+} from "../../../shared/vault.js";
+
+const { countOutbox, enqueueOutbox, flushOutbox } = createOutbox({
+  dbName: "webbreath_db_v1",
+  fallbackStorageKey: "WEBBREATH_OUTBOX_FALLBACK_V1",
+});
+
+const {
   exportVaultJson,
   importVaultJson,
   loadVault,
   resetVault,
   saveVault,
-} from "./vault.js";
+} = createVault({
+  defaults: {
+    BREATH_EQUIPMENT_PROFILE: DEFAULT_EQUIPMENT_PROFILE,
+    BREATH_S_INDEX_CMH2O: 111,
+    BREATH_MEP_CMH2O: 120,
+    BREATH_BOLT_SEC: 30,
+  },
+  normalizers: {
+    BREATH_EQUIPMENT_PROFILE: (val) => normalizeEquipmentProfile(val),
+    BREATH_S_INDEX_CMH2O: (val) => normalizePositiveNumber(val, 111, 10, 300),
+    BREATH_MEP_CMH2O: (val) => normalizePositiveNumber(val, 120, 10, 350),
+    BREATH_BOLT_SEC: (val) => normalizePositiveNumber(val, 30, 3, 180),
+  },
+});
+
+function pushCustomExercisesToDrive(opts = {}) {
+  return sharedPushCustomExercisesToDrive({
+    app: "webbreath",
+    requireAppsScript: false,
+    ...opts,
+  });
+}
 
 /** @type {Record<string, HTMLElement | null>} */
 const dom = {};

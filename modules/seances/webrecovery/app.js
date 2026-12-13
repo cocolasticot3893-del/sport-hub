@@ -20,7 +20,7 @@ import {
   PROTOCOLS_BY_ID,
 } from "./catalog.js";
 import { createBleOximeter, isWebBluetoothSupported } from "./bleOximeter.js";
-import { createDriveSync } from "./driveSync.js";
+import { createDriveSync } from "../../../shared/driveSync.js";
 import {
   buildSession,
   computeRecoveryScore,
@@ -33,13 +33,13 @@ import {
   flushPendingRecoveryWorkouts,
   publishRecoveryWorkout,
 } from "./intervalsClient.js";
-import { countOutbox } from "./outbox.js";
+import { countOutbox } from "../../../shared/outbox.js";
 import {
   MultiPhaseTimer,
   expandPhases,
   formatDurationSec,
 } from "./timer.js";
-import { exportVaultJson, loadVault, saveVault } from "./vault.js";
+import { exportVaultJson, loadVault, saveVault } from "../../../shared/vault.js";
 
 const driveSync = createDriveSync({
   app: "webrecovery",

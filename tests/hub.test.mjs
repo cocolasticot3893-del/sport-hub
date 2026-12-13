@@ -16,7 +16,39 @@ import {
   readEcosystemLedger,
   updateReadinessFlags,
 } from "../shared/ecosystemLedger.js";
-import { VAULT_KEY, DEFAULT_VAULT, filterAndRankGeminiModels } from "../shared/vault.js";
+import {
+  VAULT_KEY,
+  FLAT_KEYS,
+  DEFAULT_VAULT,
+  createVault,
+  filterAndRankGeminiModels,
+} from "../shared/vault.js";
+import {
+  h,
+  clearEl,
+  stripBom,
+  safeJsonParse,
+  createMinimalDocument,
+} from "../shared/dom.js";
+import {
+  CRYPTO_ENVELOPE_VERSION,
+  PBKDF2_ITERATIONS,
+  isEncryptedEnvelope,
+  encryptJsonPayload,
+  decryptJsonPayload,
+} from "../shared/cryptoSync.js";
+import {
+  SPORT_HUB_DB_NAME,
+  SPORT_HUB_STORES,
+  createSportHubDb,
+  migrateLegacyStorage,
+  saveGlycoStateWithQuotaGuard,
+  loadGlycoStateAsync,
+} from "../shared/db.js";
+import {
+  requestAiCoach,
+  validateAgainstResponseSchema,
+} from "../shared/aiCoach.js";
 import {
   MIGRATION_SCHEMA_VERSION,
   exportMigrationBackupJson,
@@ -144,31 +176,49 @@ describe("sw.js & garde-fous Qualité/Sécurité", () => {
     assert.match(swSource, /caches\.delete\s*\(/);
   });
 
-  it("utilise CACHE_VERSION sport-hub-v9 et précache tous les assets existants sur disque (dont glycolab30)", () => {
-    assert.match(swSource, /const\s+CACHE_VERSION\s*=\s*"sport-hub-v9"\s*;/);
-    const match = swSource.match(/const\s+PRECACHE_ASSETS\s*=\s*\[([\s\S]*?)\];/);
-    assert.ok(match, "PRECACHE_ASSETS introuvable dans sw.js");
-    const entries = [...match[1].matchAll(/"([^"]+)"/g)].map((m) => m[1]);
-    assert.ok(entries.length >= 110);
-    assert.ok(entries.includes("./modules/pilotage/webplanner/data/horizon_snapshot.json"));
-    const glycoAssets = [
-      "./modules/pilotage/glycolab30/index.html",
-      "./modules/pilotage/glycolab30/styles.css",
-      "./modules/pilotage/glycolab30/icon.svg",
-      "./modules/pilotage/glycolab30/js/api-clients.js",
-      "./modules/pilotage/glycolab30/js/app.js",
-      "./modules/pilotage/glycolab30/js/charts.js",
-      "./modules/pilotage/glycolab30/js/engine-cgm.js",
-      "./modules/pilotage/glycolab30/js/engine-evo.js",
-      "./modules/pilotage/glycolab30/js/engine-fuel.js",
-      "./modules/pilotage/glycolab30/js/help-data.js",
-    ];
-    for (const ga of glycoAssets) {
-      assert.ok(entries.includes(ga), `Asset GlycoLab 30 manquant dans sw.js: ${ga}`);
-    }
-    for (const asset of entries) {
+  it("utilise CACHE_VERSION sport-hub-v10 stratifié en 2 paliers (< 250 Ko Palier 0) et couvre 100 % des assets runtime", () => {
+    assert.match(swSource, /const\s+CACHE_VERSION\s*=\s*"sport-hub-v10"\s*;/);
+    const t0Match = swSource.match(/const\s+TIER0_ASSETS\s*=\s*\[([\s\S]*?)\];/);
+    const t1Match = swSource.match(/const\s+TIER1_ASSETS\s*=\s*\[([\s\S]*?)\];/);
+    assert.ok(t0Match, "TIER0_ASSETS introuvable dans sw.js");
+    assert.ok(t1Match, "TIER1_ASSETS introuvable dans sw.js");
+
+    const tier0 = [...t0Match[1].matchAll(/"([^"]+)"/g)].map((m) => m[1]);
+    const tier1 = [...t1Match[1].matchAll(/"([^"]+)"/g)].map((m) => m[1]);
+    const entries = [...tier0, ...tier1];
+
+    // Palier 0 bloquant à install < 250 Ko
+    assert.match(swSource, /cache\.addAll\s*\(\s*TIER0_ASSETS\s*\)/);
+    let tier0Bytes = 0;
+    for (const asset of tier0) {
       if (asset === "./") continue;
-      assert.ok(existsRel(asset), `Asset SW introuvable: ${asset}`);
+      assert.ok(existsRel(asset), `Asset SW Palier 0 introuvable: ${asset}`);
+      tier0Bytes += fs.statSync(path.join(HUB_ROOT, asset.replace(/^\.\//, ""))).size;
+    }
+    assert.ok(
+      tier0Bytes < 250 * 1024,
+      `Palier 0 trop lourd (${tier0Bytes} octets >= ${250 * 1024})`
+    );
+
+    // 100 % des fichiers runtime sur disque (racine, shared/, config/, modules/) couverts
+    const walkRuntime = (dir) =>
+      fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
+        if (e.name === ".git" || e.name === "tests") return [];
+        const full = path.join(dir, e.name);
+        if (e.isDirectory()) return walkRuntime(full);
+        if ([".gitignore", "justfile", "sw.js"].includes(e.name)) return [];
+        if (e.name.endsWith(".md")) return [];
+        const relPosix = "./" + path.relative(HUB_ROOT, full).split(path.sep).join("/");
+        return [relPosix];
+      });
+
+    const diskRuntimeFiles = walkRuntime(HUB_ROOT).sort();
+    const swSet = new Set(entries.filter((a) => a !== "./"));
+    for (const diskAsset of diskRuntimeFiles) {
+      assert.ok(swSet.has(diskAsset), `Fichier runtime oublié dans sw.js: ${diskAsset}`);
+    }
+    for (const asset of swSet) {
+      assert.ok(existsRel(asset), `Asset SW introuvable sur disque: ${asset}`);
     }
   });
 
@@ -195,9 +245,13 @@ describe("sw.js & garde-fous Qualité/Sécurité", () => {
       assert.equal(icon.src.startsWith("/"), false, `Icône manifest absolue interdite: ${icon.src}`);
     }
 
-    const match = swSource.match(/const\s+PRECACHE_ASSETS\s*=\s*\[([\s\S]*?)\];/);
-    assert.ok(match, "PRECACHE_ASSETS introuvable dans sw.js");
-    const precacheEntries = [...match[1].matchAll(/"([^"]+)"/g)].map((m) => m[1]);
+    const t0Match = swSource.match(/const\s+TIER0_ASSETS\s*=\s*\[([\s\S]*?)\];/);
+    const t1Match = swSource.match(/const\s+TIER1_ASSETS\s*=\s*\[([\s\S]*?)\];/);
+    assert.ok(t0Match && t1Match, "TIER0_ASSETS / TIER1_ASSETS introuvables dans sw.js");
+    const precacheEntries = [
+      ...[...t0Match[1].matchAll(/"([^"]+)"/g)].map((m) => m[1]),
+      ...[...t1Match[1].matchAll(/"([^"]+)"/g)].map((m) => m[1]),
+    ];
     for (const asset of precacheEntries) {
       assert.equal(asset.startsWith("/"), false, `Asset SW absolu interdit: ${asset}`);
       assert.ok(asset.startsWith("./"), `Asset SW doit commencer par './': ${asset}`);
@@ -864,5 +918,348 @@ describe("shared/vault.js — filtrage et classement futur-proof des modèles Ge
       "gemini-3.8-flash",
       "gemini-2.5-flash",
     ]);
+  });
+
+  it("préserve LLM_MODEL contre tout écrasement vide/auto/obsolète et persiste atomiquement sportCore/syncPassphrase", () => {
+    const store = new Map();
+    const storage = {
+      getItem: (k) => (store.has(k) ? store.get(k) : null),
+      setItem: (k, v) => store.set(k, String(v)),
+      removeItem: (k) => store.delete(k),
+    };
+
+    const vaultApi = createVault();
+    const v1 = vaultApi.saveVault(
+      {
+        INTERVALS_ATHLETE_ID: "i99",
+        GEMINI_API_KEY: "AIza-test",
+        LLM_MODEL: "gemini-4-argon",
+        sportCoreUrl: "http://127.0.0.1:8091",
+        sportCoreToken: "tok-local-secret",
+        syncPassphrase: "correct-horse-battery",
+      },
+      storage
+    );
+    assert.equal(v1.LLM_MODEL, "gemini-4-argon");
+    assert.equal(v1.rev, 1);
+    assert.equal(storage.getItem("LLM_MODEL"), "gemini-4-argon");
+
+    // Un patch partiel ou avec LLM_MODEL vide / auto ne doit jamais écraser gemini-4-argon
+    const v2 = vaultApi.saveVault({ LLM_MODEL: "", CP_WATTS: 360 }, storage);
+    assert.equal(v2.LLM_MODEL, "gemini-4-argon");
+    assert.equal(v2.CP_WATTS, 360);
+    assert.equal(v2.rev, 2);
+
+    const v3 = vaultApi.saveVault({ LLM_MODEL: "auto" }, storage);
+    assert.equal(v3.LLM_MODEL, "gemini-4-argon");
+
+    // Un modèle retiré (gemini-1.5-flash) retombe sur gemini-4-hydrogen
+    const v4 = vaultApi.saveVault({ LLM_MODEL: "gemini-1.5-flash" }, storage);
+    assert.equal(v4.LLM_MODEL, "gemini-4-hydrogen");
+
+    // Les nouveaux secrets sont purgés par défaut dans exportMigrationBackupJson public
+    const publicBackup = JSON.parse(
+      exportMigrationBackupJson({ includeApiKeys: false, storageImpl: storage })
+    );
+    assert.equal("sportCoreToken" in publicBackup[VAULT_KEY], false);
+    assert.equal("syncPassphrase" in publicBackup[VAULT_KEY], false);
+    assert.equal(publicBackup[VAULT_KEY].sportCoreUrl, "http://127.0.0.1:8091");
+  });
+});
+
+describe("Lot 0 — Garde-fous Sécurité, Déduplication, CDN & Stockage", () => {
+  it("interdit tout lien CDN externe (fonts.googleapis.com, etc.) dans tous les fichiers HTML et active la CSP racine", () => {
+    const walkHtml = (dir) =>
+      fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
+        if (e.name === ".git" || e.name === "tests") return [];
+        const full = path.join(dir, e.name);
+        if (e.isDirectory()) return walkHtml(full);
+        return e.name.endsWith(".html") ? [full] : [];
+      });
+
+    for (const htmlFile of walkHtml(HUB_ROOT)) {
+      const rel = path.relative(HUB_ROOT, htmlFile);
+      const html = fs.readFileSync(htmlFile, "utf8");
+      assert.equal(
+        /fonts\.googleapis\.com|fonts\.gstatic\.com/i.test(html),
+        false,
+        `Google Fonts interdit dans ${rel}`
+      );
+      assert.equal(
+        /<(?:script|link)\b[^>]+https?:\/\//i.test(html),
+        false,
+        `Chargement CDN externe <script>/<link> interdit dans ${rel}`
+      );
+    }
+
+    const rootHtml = readUtf8("index.html");
+    assert.match(rootHtml, /http-equiv="Content-Security-Policy"/i);
+    assert.match(rootHtml, /http:\/\/127\.0\.0\.1:8091/);
+    assert.match(rootHtml, /frame-src 'self'/);
+    // Préservation de l'isolation autofill secret-mask + bouton œil temporaire
+    assert.match(rootHtml, /id="vGeminiKey"[^>]*type="text"[^>]*class="secret-mask"/);
+    assert.match(rootHtml, /data-toggle-secret="vGeminiKey"/);
+  });
+
+  it("garantit zéro copie locale résiduelle de vault.js, driveSync.js, outbox.js et errorGuard.js dans modules/", () => {
+    const forbiddenNames = new Set([
+      "vault.js",
+      "driveSync.js",
+      "outbox.js",
+      "errorGuard.js",
+    ]);
+    const walkModules = (dir) =>
+      fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
+        const full = path.join(dir, e.name);
+        if (e.isDirectory()) return walkModules(full);
+        return forbiddenNames.has(e.name) ? [path.relative(HUB_ROOT, full)] : [];
+      });
+
+    const leftovers = walkModules(path.join(HUB_ROOT, "modules"));
+    assert.deepEqual(
+      leftovers,
+      [],
+      `Copies locales dupliquées résiduelles interdites : ${leftovers.join(", ")}`
+    );
+  });
+
+  it("élimine toute interpolation XSS inline on*=\"...${ dans tabatapro et la fuite notif_sent_ dans reset-t6t7", () => {
+    const tabataHtml = readUtf8("modules/seances/tabatapro/index.html");
+    assert.equal(
+      /\bon[a-z]+\s*=\s*["'][^"']*\$\{/i.test(tabataHtml),
+      false,
+      "Aucune interpolation ${...} ne doit subsister dans un attribut on*= de tabatapro"
+    );
+    assert.match(tabataHtml, /WORKOUT_ID_RE\s*=\s*\/\^\[a-zA-Z0-9_-\]\{1,48\}\$\//);
+    assert.match(tabataHtml, /\\uFEFF/);
+
+    const t6t7Html = readUtf8("modules/seances/reset-t6t7/index.html");
+    assert.equal(
+      /`notif_sent_\$\{/.test(t6t7Html),
+      false,
+      "reset-t6t7 ne doit plus générer de clés dynamiques notif_sent_${...}"
+    );
+    assert.match(t6t7Html, /t6t7_last_notif_v1/);
+    assert.match(t6t7Html, /purgeLegacyNotifKeys/);
+  });
+});
+
+describe("Lot 0 — shared/dom.js (DOM déclaratif sans innerHTML & anti-prototype-pollution)", () => {
+  it("n'utilise ni innerHTML ni outerHTML dans son implémentation et échappe les chaînes comme TextNode", () => {
+    const domSource = readUtf8("shared/dom.js");
+    assert.equal(/\.(?:innerHTML|outerHTML|insertAdjacentHTML)\b/.test(domSource), false);
+
+    const doc = createMinimalDocument();
+    let clicked = 0;
+    const card = h(
+      "div",
+      { __doc: doc, className: "card", dataset: { moduleId: "cmj" } },
+      h(
+        "button",
+        {
+          __doc: doc,
+          type: "button",
+          onClick: () => {
+            clicked += 1;
+          },
+        },
+        "<img src=x onerror=alert(1)>"
+      )
+    );
+
+    assert.equal(card.tagName, "DIV");
+    assert.equal(card.getAttribute("data-module-id"), "cmj");
+    assert.equal(card.children.length, 1);
+    assert.equal(card.textContent, "<img src=x onerror=alert(1)>");
+    card.children[0].dispatchEvent("click");
+    assert.equal(clicked, 1);
+
+    assert.throws(
+      () => h("button", { __doc: doc, onclick: "alert(1)" }, "Bad"),
+      /non-fonction interdit/
+    );
+
+    clearEl(card);
+    assert.equal(card.children.length, 0);
+    assert.equal(card.textContent, "");
+  });
+
+  it("nettoie le BOM UTF-8 et rejette récursivement __proto__, constructor et prototype", () => {
+    assert.equal(stripBom("\uFEFF{\"ok\":true}"), "{\"ok\":true}");
+    assert.deepEqual(safeJsonParse("\uFEFF{\"a\":1,\"b\":[2,3]}"), { a: 1, b: [2, 3] });
+    assert.deepEqual(safeJsonParse("non-json", { fallback: true }), { fallback: true });
+
+    assert.throws(() => safeJsonParse('{"__proto__":{"x":1}}'), /Clé interdite/);
+    assert.throws(() => safeJsonParse('{"nested":{"constructor":1}}'), /Clé interdite/);
+    assert.throws(() => safeJsonParse('{"arr":[{"prototype":true}]}'), /Clé interdite/);
+    assert.equal(({}).x, undefined);
+  });
+});
+
+describe("Lot 0 — shared/cryptoSync.js (WebCrypto AES-GCM 256 bits PBKDF2-SHA256)", () => {
+  it("chiffre et déchiffre un snapshot JSON avec 210 000 itérations et rejette toute altération ou mauvaise phrase", async () => {
+    const payload = {
+      as_of: "2026-12-13",
+      thresholds: { ftp_watts: 310, sv1_watts: 235 },
+      flags: ["GREEN", "AMBER"],
+    };
+    const passphrase = "van-altitude-secret-passphrase";
+
+    const envelope = await encryptJsonPayload(payload, passphrase);
+    assert.equal(isEncryptedEnvelope(envelope), true);
+    assert.equal(envelope.v, CRYPTO_ENVELOPE_VERSION);
+    assert.equal(envelope.alg, "AES-GCM-256");
+    assert.equal(envelope.kdf, "PBKDF2-SHA256");
+    assert.equal(envelope.iter, PBKDF2_ITERATIONS);
+
+    const restored = await decryptJsonPayload(JSON.stringify(envelope), passphrase);
+    assert.deepEqual(restored, payload);
+
+    // Mauvaise passphrase
+    await assert.rejects(
+      () => decryptJsonPayload(envelope, "wrong-passphrase-123"),
+      /Échec du déchiffrement AES-GCM/
+    );
+
+    // Altération d'un octet du ciphertext (tag GCM invalide)
+    const rawBytes = Buffer.from(envelope.ct, "base64");
+    rawBytes[0] ^= 0xff;
+    const tampered = { ...envelope, ct: rawBytes.toString("base64") };
+    await assert.rejects(
+      () => decryptJsonPayload(tampered, passphrase),
+      /Échec du déchiffrement AES-GCM/
+    );
+  });
+});
+
+describe("Lot 0 — shared/db.js (sport_hub_db_v2, migration idempotente & quota-guard) + shared/aiCoach.js", () => {
+  it("expose les 7 stores, migre idempotemment sans supprimer VAULT/FLAT_KEYS/LEDGER et protège GlycoLab 30 contre QuotaExceededError", async () => {
+    assert.equal(SPORT_HUB_DB_NAME, "sport_hub_db_v2");
+    assert.equal(SPORT_HUB_STORES.length, 7);
+
+    const storeMap = new Map([
+      [VAULT_KEY, JSON.stringify({ INTERVALS_ATHLETE_ID: "i77", LLM_MODEL: "gemini-4-hydrogen" })],
+      ["INTERVALS_ATHLETE_ID", "i77"],
+      ["INTERVALS_API_KEY", "icu-key"],
+      ["GEMINI_API_KEY", "gem-key"],
+      ["LLM_MODEL", "gemini-4-hydrogen"],
+      [ECOSYSTEM_LEDGER_KEY, JSON.stringify({ schemaVersion: 1, readinessFlags: { sna: "GREEN" } })],
+      ["glycolab30_state_v1", JSON.stringify({ version: 1, cgmPoints: [{ ts: 1000, g: 92 }] })],
+      ["cmj_telemetry_sessions_v2", JSON.stringify([{ date: "2026-12-13", jhMean: 38.4 }])],
+      ["wblt_logs", JSON.stringify([{ date: "2026-12-13", left: 11.5, right: 11.8 }])],
+      ["tabata_pro_custom_v2", JSON.stringify([{ id: "w_1", name: "30/15" }])],
+      [
+        "WEBBREATH_OUTBOX_FALLBACK_V1",
+        JSON.stringify([{ external_id: "breath_1", payload: { load: 18 } }]),
+      ],
+    ]);
+
+    const storage = {
+      getItem: (k) => (storeMap.has(k) ? storeMap.get(k) : null),
+      setItem: (k, v) => storeMap.set(k, String(v)),
+      removeItem: (k) => storeMap.delete(k),
+    };
+
+    const db = createSportHubDb({ idb: null });
+    const pass1 = await migrateLegacyStorage({ storage, db });
+    assert.equal(pass1.migratedKeys.length, 5);
+    const pass2 = await migrateLegacyStorage({ storage, db });
+    assert.equal(pass2.migratedKeys.length, 5);
+
+    // Idempotence : pas de doublon
+    assert.equal(await db.countRecords("unified_outbox"), 1);
+    const cgmRec = await db.getRecord("timeseries_cgm_bio", "glycolab30_state_v1");
+    assert.equal(cgmRec.data.cgmPoints.length, 1);
+
+    // Non-destructivité stricte : toutes les clés protégées et legacy sont intactes
+    for (const k of [...FLAT_KEYS, VAULT_KEY, ECOSYSTEM_LEDGER_KEY, "glycolab30_state_v1", "wblt_logs"]) {
+      assert.notEqual(storage.getItem(k), null, `La clé ${k} ne devait pas être supprimée`);
+    }
+
+    // Garde-fou QuotaExceededError sur localStorage plein
+    const fullStorage = {
+      getItem: () => null,
+      setItem: () => {
+        const err = new Error("Setting the value exceeded the quota.");
+        err.name = "QuotaExceededError";
+        throw err;
+      },
+    };
+    const bigGlyco = { version: 1, cgmPoints: [{ ts: 2000, g: 88 }, { ts: 2300, g: 91 }] };
+    const guardRes = await saveGlycoStateWithQuotaGuard(bigGlyco, { storage: fullStorage, db });
+    assert.equal(guardRes.persistedInIdb, true);
+    assert.equal(guardRes.persistedInLocalStorage, false);
+    assert.equal(guardRes.quotaExceeded, true);
+
+    const loadedAsync = await loadGlycoStateAsync({ storage: fullStorage, db });
+    assert.equal(loadedAsync.cgmPoints.length, 2);
+  });
+
+  it("shared/aiCoach.js utilise exclusivement l'en-tête x-goog-api-key et valide le schéma JSON de réponse", async () => {
+    const storeMap = new Map([
+      [
+        VAULT_KEY,
+        JSON.stringify({
+          GEMINI_API_KEY: "AIza-unit-test",
+          LLM_MODEL: "gemini-4-hydrogen",
+        }),
+      ],
+    ]);
+    const storage = {
+      getItem: (k) => (storeMap.has(k) ? storeMap.get(k) : null),
+      setItem: (k, v) => storeMap.set(k, String(v)),
+    };
+
+    let capturedUrl = "";
+    let capturedHeaders = {};
+    const fakeFetch = async (url, init) => {
+      capturedUrl = String(url);
+      capturedHeaders = init.headers;
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          candidates: [
+            {
+              content: {
+                parts: [
+                  {
+                    text: JSON.stringify({
+                      verdict: "ADAPTED",
+                      targetWatts: 245,
+                    }),
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+      };
+    };
+
+    const schema = {
+      type: "OBJECT",
+      required: ["verdict", "targetWatts"],
+      properties: {
+        verdict: { type: "STRING" },
+        targetWatts: { type: "NUMBER" },
+      },
+    };
+
+    const res = await requestAiCoach({
+      prompt: "Adapte la séance du jour",
+      contextMetrics: { sna_z: -1.6 },
+      responseSchema: schema,
+      storageImpl: storage,
+      fetchImpl: fakeFetch,
+    });
+
+    assert.equal(capturedUrl.includes("AIza-unit-test"), false, "La clé API ne doit jamais figurer dans l'URL");
+    assert.equal(capturedHeaders["x-goog-api-key"], "AIza-unit-test");
+    assert.deepEqual(res.data, { verdict: "ADAPTED", targetWatts: 245 });
+    assert.throws(
+      () => validateAgainstResponseSchema({ verdict: "OK" }, schema),
+      /Champ requis manquant/
+    );
   });
 });

@@ -168,12 +168,36 @@
   let timerInterval = null;
   let timerRemainingSec = 0;
 
+  let dbBridgePromise = null;
+  function getSharedDbBridge() {
+    if (!dbBridgePromise) {
+      dbBridgePromise = import("../../../shared/db.js").catch(() => null);
+    }
+    return dbBridgePromise;
+  }
+
   function saveState() {
+    let localFailed = false;
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
     } catch (e) {
-      toast("Stockage local plein — exportez un backup JSON.", "amber");
+      localFailed = true;
     }
+    getSharedDbBridge().then((mod) => {
+      if (mod && typeof mod.saveGlycoStateWithQuotaGuard === "function") {
+        mod.saveGlycoStateWithQuotaGuard(state).then((res) => {
+          if (localFailed && res && res.persistedInIdb) {
+            toast("Quota localStorage atteint — sauvegarde basculée sur IndexedDB (sport_hub_db_v2).", "moss");
+          } else if (localFailed) {
+            toast("Stockage local plein — exportez un backup JSON.", "amber");
+          }
+        }).catch(() => {
+          if (localFailed) toast("Stockage local plein — exportez un backup JSON.", "amber");
+        });
+      } else if (localFailed) {
+        toast("Stockage local plein — exportez un backup JSON.", "amber");
+      }
+    });
   }
 
   function $(id) {
@@ -1478,7 +1502,7 @@
       const file = e.target.files[0];
       if (!file) return;
       try {
-        const text = await file.text();
+        const text = (await file.text()).replace(/^\uFEFF/, "");
         const parsed = window.GlycoCGM.parseCGMFile(text, file.name);
         if (!parsed.count) throw new Error("Aucun point glycémique valide trouvé.");
 
@@ -1512,7 +1536,13 @@
       const file = e.target.files[0];
       if (!file) return;
       try {
-        const parsed = JSON.parse(await file.text());
+        const cleanJson = (await file.text()).replace(/^\uFEFF/, "");
+        const parsed = JSON.parse(cleanJson);
+        for (const bad of ["__proto__", "constructor", "prototype"]) {
+          if (parsed && Object.prototype.hasOwnProperty.call(parsed, bad)) {
+            throw new Error("Clé interdite");
+          }
+        }
         state = { ...defaultState(), ...parsed };
         saveState();
         renderAll();
@@ -1739,4 +1769,18 @@
   bindEvents();
   renderAll();
   syncGeminiModels({ forceRefresh: false });
+  getSharedDbBridge().then((mod) => {
+    if (!mod || typeof mod.loadGlycoStateAsync !== "function") return;
+    mod.loadGlycoStateAsync().then((idbState) => {
+      if (!idbState || typeof idbState !== "object") return;
+      const localHasCgm = Array.isArray(state.cgmPoints) && state.cgmPoints.length > 0;
+      const idbHasMoreCgm =
+        Array.isArray(idbState.cgmPoints) &&
+        idbState.cgmPoints.length > (localHasCgm ? state.cgmPoints.length : 0);
+      if (!localHasCgm && Array.isArray(idbState.cgmPoints) && idbState.cgmPoints.length > 0 || idbHasMoreCgm) {
+        state = { ...defaultState(), ...idbState };
+        renderAll();
+      }
+    }).catch(() => {});
+  });
 })();

@@ -6,7 +6,7 @@
  * - Edition manuelle complete masquee dans le tiroir [Corriger]
  */
 
-import { loadVault } from "./vault.js";
+import { loadVault } from "../../../shared/vault.js";
 import { CONTROLLED_TAGS, computeDebriefTier } from "./debrief-tier.js";
 import {
   saveCaptureToQueue,
