@@ -6,7 +6,7 @@
  * - Préserve `skipWaiting()`, `clients.claim()`, `caches.delete()` et 100 % de chemins relatifs `./...`.
  */
 
-const CACHE_VERSION = "sport-hub-v11";
+const CACHE_VERSION = "sport-hub-v12";
 
 const TIER0_ASSETS = [
   "./",
@@ -17,6 +17,7 @@ const TIER0_ASSETS = [
   "./icon.svg",
   "./config/modules.registry.json",
   "./shared/aiCoach.js",
+  "./shared/coachDrawer.js",
   "./shared/cryptoSync.js",
   "./shared/dataClient.js",
   "./shared/db.js",
@@ -71,11 +72,17 @@ const TIER1_ASSETS = [
   "./modules/pilotage/webplanner/workoutBuilder.js",
   "./modules/readiness/cmj/icon.svg",
   "./modules/readiness/cmj/index.html",
+  "./modules/readiness/cmj/view.js",
+  "./modules/readiness/cockpitView.js",
   "./modules/readiness/handgrip/app.js",
   "./modules/readiness/handgrip/index.html",
+  "./modules/readiness/handgrip/view.js",
   "./modules/readiness/neuro-readiness/index.html",
+  "./modules/readiness/neuro-readiness/view.js",
+  "./modules/readiness/readinessSync.js",
   "./modules/readiness/wblt-ankle/icon.svg",
   "./modules/readiness/wblt-ankle/index.html",
+  "./modules/readiness/wblt-ankle/view.js",
   "./modules/seances/reset-t6t7/icon.svg",
   "./modules/seances/reset-t6t7/index.html",
   "./modules/seances/tabatapro/index.html",

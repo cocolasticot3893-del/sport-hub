@@ -1,23 +1,24 @@
 :root {
-  --bg: #0E141E;
-  --surface: #151E2C;
-  --panel: #1D293B;
-  --panel-hi: #243349;
-  --border: #2B3B54;
-  --border-hi: #3B5070;
-  --text: #F1F5FA;
-  --muted: #95A6BF;
-  --dim: #7386A3;
-  --accent: #E56B4E;
+  --bg: #0b0f17;
+  --surface: #111827;
+  --panel: #162032;
+  --panel-hi: #1e2c44;
+  --border: #25334a;
+  --border-hi: #364b6b;
+  --text: #f1f5fa;
+  --muted: #95a6bf;
+  --dim: #7386a3;
+  --accent: #e56b4e;
   --accent-soft: rgba(229, 107, 78, 0.14);
-  --accent-2: #5FA8EE;
+  --accent-2: #5fa8ee;
   --accent-2-soft: rgba(95, 168, 238, 0.14);
   --green: #34d399;
   --amber: #f59e0b;
   --red: #f87171;
-  --header-h: 54px;
-  --pills-h: 46px;
-  --bottom-nav-h: 62px;
+  --header-h: 48px;
+  --pills-h: 44px;
+  --bottom-nav-h: 58px;
+  --rail-w: 216px;
 }
 
 * {
@@ -765,6 +766,338 @@ body {
   background: var(--panel);
   border: 1px solid var(--border);
   color: var(--text);
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Hôte SPA natif (Lot 2 — Readiness & Parcours Matin) */
+.native-view-host {
+  width: 100%;
+  padding: 16px;
+}
+
+.native-view-host[hidden] {
+  display: none;
+}
+
+.native-view-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.native-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.native-field-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 12px;
+}
+
+.native-kpi-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: 10px;
+}
+
+.native-kpi-card {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.native-kpi-label {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.native-kpi-value {
+  font-size: 16px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
+
+.native-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.native-feedback {
+  margin: 0;
+  font-size: 12.5px;
+  min-height: 18px;
+  color: var(--muted);
+}
+
+.native-feedback[data-tone="ok"] {
+  color: var(--green);
+}
+
+.native-feedback[data-tone="error"] {
+  color: var(--red);
+}
+
+.native-history-list {
+  list-style: none;
+  margin: 10px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.native-history-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  font-size: 12.5px;
+}
+
+.native-empty {
+  color: var(--muted);
+  font-size: 12.5px;
+}
+
+.native-meta-line {
+  margin: 8px 0 0;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.quick-module-btn {
+  text-align: left;
+  cursor: pointer;
+  color: inherit;
+  font: inherit;
+  width: 100%;
+}
+
+.interference-bar {
+  margin-top: 10px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.interference-chip {
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 600;
+  background: rgba(245, 158, 11, 0.14);
+  border: 1px solid rgba(245, 158, 11, 0.45);
+  color: var(--amber);
+}
+
+/* Pad tactile PVT-B haute précision */
+.pvt-pad {
+  width: 100%;
+  min-height: 140px;
+  border-radius: 14px;
+  border: 2px solid var(--border-hi);
+  background: var(--panel);
+  color: var(--text);
+  font-size: 18px;
+  font-weight: 700;
+  cursor: pointer;
+  touch-action: manipulation;
+  user-select: none;
+  transition: background 0.08s ease, border-color 0.08s ease;
+}
+
+.pvt-pad[data-state="waiting"] {
+  background: rgba(245, 158, 11, 0.14);
+  border-color: var(--amber);
+  color: var(--amber);
+}
+
+.pvt-pad[data-state="go"] {
+  background: #16a34a;
+  border-color: #4ade80;
+  color: #ffffff;
+}
+
+/* Tiroir global unique Coach & Aide */
+.coach-drawer-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  background: rgba(4, 8, 15, 0.65);
+  display: flex;
+  justify-content: flex-end;
+}
+
+.coach-drawer-backdrop[hidden] {
+  display: none;
+}
+
+.coach-drawer {
+  width: min(440px, 100%);
+  height: 100%;
+  background: var(--surface);
+  border-left: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  padding: 14px;
+  gap: 12px;
+}
+
+.coach-drawer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  border-bottom: 1px solid var(--border);
+  padding-bottom: 10px;
+}
+
+.coach-guide-box {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 10px 12px;
+  font-size: 12.5px;
+}
+
+.coach-guide-title {
+  margin: 0 0 6px;
+  font-size: 13px;
+  color: var(--text);
+}
+
+.coach-guide-list {
+  margin: 0 0 8px;
+  padding-left: 18px;
+  color: var(--muted);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.coach-quick-prompts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.coach-messages {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.coach-msg {
+  padding: 8px 10px;
+  border-radius: 10px;
+  font-size: 13px;
+  border: 1px solid var(--border);
+  background: var(--panel);
+}
+
+.coach-msg-user {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.coach-msg-error {
+  border-color: var(--red);
+  color: #fecaca;
+}
+
+.coach-msg-role {
+  display: block;
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--muted);
+  margin-bottom: 3px;
+}
+
+.coach-msg-text {
+  margin: 0;
+  white-space: pre-wrap;
+}
+
+.coach-form {
+  display: flex;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
+.coach-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+}
+
+/* Layout adaptatif PC (>= 1024px) : rail latéral gauche + zone de travail large */
+@media (min-width: 1024px) {
+  body {
+    padding-bottom: 0;
+  }
+
+  .hub-header-inner,
+  .subnav-pills,
+  .hub-main {
+    max-width: 1480px;
+  }
+
+  .subnav-bar,
+  .hub-main {
+    padding-left: var(--rail-w);
+  }
+
+  .bottom-nav {
+    top: var(--header-h);
+    right: auto;
+    bottom: 0;
+    left: 0;
+    width: var(--rail-w);
+    height: auto;
+    border-top: none;
+    border-right: 1px solid var(--border);
+    padding: 14px 10px;
+  }
+
+  .bottom-nav-inner {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+    height: auto;
+  }
+
+  .tab-btn {
+    flex-direction: row;
+    justify-content: flex-start;
+    gap: 10px;
+    padding: 10px 12px;
+    border-radius: 10px;
+    font-size: 13px;
+  }
 }
 
 @media (max-width: 768px) {

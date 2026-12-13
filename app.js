@@ -16,6 +16,7 @@ import { createHubBridge, HUB_EVENTS } from "./shared/hubBridge.js";
 import { migrateLegacyStorage } from "./shared/db.js";
 import { stripBom } from "./shared/dom.js";
 import { createDataClient, DATA_MODES } from "./shared/dataClient.js";
+import { createCoachDrawer } from "./shared/coachDrawer.js";
 
 const FLAG_META = Object.freeze({
   sna: {
@@ -77,6 +78,9 @@ const state = {
   activeQuery: "",
   bridge: null,
   dataClient: null,
+  coachDrawer: null,
+  activeNativeModule: null,
+  nativeMountSeq: 0,
   dataMode: DATA_MODES.OFFLINE_CACHE,
   bootstrapBundle: null,
   bootstrapFetchedAt: null,
@@ -93,7 +97,9 @@ function initDomRefs() {
     statusText: document.getElementById("hubStatusText"),
     btnDataSourcePill: document.getElementById("btnDataSourcePill"),
     btnPushMobileSnapshot: document.getElementById("btnPushMobileSnapshot"),
+    btnOpenCoachDrawer: document.getElementById("btnOpenCoachDrawer"),
     lakehouseThresholdsBar: document.getElementById("lakehouseThresholdsBar"),
+    nativeViewHost: document.getElementById("nativeViewHost"),
     subnavPills: document.getElementById("subnavPills"),
     dashboardView: document.getElementById("dashboardView"),
     readinessSummaryCard: document.getElementById("readinessSummaryCard"),
@@ -682,20 +688,95 @@ function syncHash() {
   }
 }
 
+function unmountActiveNativeView() {
+  state.nativeMountSeq += 1;
+  if (state.activeNativeModule && typeof state.activeNativeModule.unmount === "function") {
+    try {
+      state.activeNativeModule.unmount();
+    } catch {
+      // Nettoyage best-effort
+    }
+  }
+  state.activeNativeModule = null;
+  if (els.nativeViewHost) {
+    els.nativeViewHost.hidden = true;
+    delete els.nativeViewHost.dataset.view;
+  }
+}
+
+function buildNativeViewContext() {
+  return {
+    dataClient: state.dataClient,
+    getBundle: () => state.bootstrapBundle,
+    openModuleById: (modId) => {
+      const target = state.registry.modules.find((m) => m.id === modId && m.enabled);
+      if (target) openModule(target);
+    },
+    onReadinessUpdated: () => {
+      state.bridge?.notifyLedgerUpdated({ updatedBy: "native" });
+      renderReadinessSummary();
+    },
+  };
+}
+
+async function mountNativeView(moduleSpecifier, viewId) {
+  if (!els.nativeViewHost) return;
+  unmountActiveNativeView();
+  const seq = state.nativeMountSeq;
+  els.dashboardView.hidden = true;
+  els.moduleStage.hidden = true;
+  els.nativeViewHost.hidden = false;
+  els.nativeViewHost.dataset.view = viewId;
+
+  const mod = await import(moduleSpecifier);
+  if (seq !== state.nativeMountSeq) return;
+  state.activeNativeModule = mod;
+  if (typeof mod.mount === "function") {
+    await mod.mount(els.nativeViewHost, buildNativeViewContext());
+  }
+}
+
 function openDashboard() {
   state.activeModuleId = null;
   state.activeQuery = "";
   els.moduleStage.hidden = true;
-  els.dashboardView.hidden = false;
-  renderReadinessSummary();
-  renderTabModulesGrid();
   renderSubnavPills();
   updateHeaderForCurrentView();
   syncHash();
+
+  if (state.activeTab === "readiness" && els.nativeViewHost) {
+    mountNativeView("./modules/readiness/cockpitView.js", "readiness-cockpit").catch(() => {
+      unmountActiveNativeView();
+      els.dashboardView.hidden = false;
+      renderReadinessSummary();
+      renderTabModulesGrid();
+    });
+    return;
+  }
+
+  unmountActiveNativeView();
+  els.dashboardView.hidden = false;
+  renderReadinessSummary();
+  renderTabModulesGrid();
 }
 
 function openModule(mod, { queryString = "", frameSrc = null } = {}) {
   const safeQuery = sanitizeHashQuery(queryString);
+  if (mod.kind === "native" && typeof mod.nativeModule === "string" && mod.nativeModule.startsWith("./")) {
+    state.activeTab = mod.tab;
+    state.activeModuleId = mod.id;
+    state.activeQuery = safeQuery;
+    renderBottomNav();
+    renderSubnavPills();
+    updateHeaderForCurrentView();
+    syncHash();
+    mountNativeView(mod.nativeModule, mod.id).catch(() => {
+      selectTab(mod.tab);
+    });
+    return;
+  }
+
+  unmountActiveNativeView();
   const targetSrc = frameSrc ?? buildModuleFrameSrc(mod.entry, safeQuery);
   if (!targetSrc) {
     selectTab(mod.tab);
@@ -940,6 +1021,9 @@ const applyInitialHash = createHashChangeHandler({
 
 function bindEvents() {
   els.btnOpenSettings.addEventListener("click", openSettingsModal);
+  els.btnOpenCoachDrawer?.addEventListener("click", () => {
+    state.coachDrawer?.toggle();
+  });
   els.btnDataSourcePill?.addEventListener("click", () => {
     runDualModeSync().catch(() => {});
   });
@@ -966,7 +1050,10 @@ function bindEvents() {
     if (ev.target === els.settingsBackdrop) closeSettingsModal();
   });
   document.addEventListener("keydown", (ev) => {
-    if (ev.key === "Escape" && !els.settingsBackdrop.hidden) closeSettingsModal();
+    if (ev.key === "Escape") {
+      if (!els.settingsBackdrop.hidden) closeSettingsModal();
+      if (state.coachDrawer?.isOpen()) state.coachDrawer.close();
+    }
   });
   window.addEventListener("online", updateStatusPill);
   window.addEventListener("offline", updateStatusPill);
@@ -981,9 +1068,19 @@ async function bootstrap() {
 
   state.bridge = createHubBridge({ source: "shell" });
   state.dataClient = createDataClient({ bridge: state.bridge });
+  state.coachDrawer = createCoachDrawer({
+    getContext: () => ({
+      moduleId: state.activeModuleId,
+      tabId: state.activeTab,
+      bundle: state.bootstrapBundle,
+    }),
+  });
   state.bridge.subscribe((msg) => {
     if (msg.type === HUB_EVENTS.LEDGER_UPDATED || msg.type === HUB_EVENTS.SNAPSHOT_UPDATED) {
       renderReadinessSummary();
+      if (state.activeTab === "readiness" && state.activeModuleId === null && els.nativeViewHost) {
+        mountNativeView("./modules/readiness/cockpitView.js", "readiness-cockpit").catch(() => {});
+      }
     } else if (msg.type === HUB_EVENTS.VAULT_UPDATED) {
       updateStatusPill();
       updateDataSourcePill();

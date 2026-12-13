@@ -1,0 +1,361 @@
+/**
+ * Cockpit Readiness & Parcours Matin guidé (« Check-in 2 min ») (`modules/readiness/cockpitView.js`, Lot 2).
+ * - Affiche les 3 axes SNA / SNC / Tendon sur les z-scores 28j réels du snapshot Lakehouse
+ *   avec repli automatique sur `ECOSYSTEM_ACTIVITY_LEDGER_V1`.
+ * - Affiche les seuils certifiés (`eFTP`, `FTP`, `SV1`, `SV2`, `CP`) et les verrous d'interférence actifs.
+ * - Permet un Check-in Matin complet en un seul geste atomique + ouverture 1-tap des 4 tests unitaires.
+ * - Zéro `innerHTML` / `outerHTML`, zéro attribut `on*=`.
+ */
+
+import { clearEl, h } from "../../shared/dom.js";
+import {
+  getActiveInterferenceLocks,
+  readEcosystemLedger,
+} from "../../shared/ecosystemLedger.js";
+import {
+  commitReadinessMeasurement,
+  readLocalArray,
+  todayLocalIso,
+  writeLocalArray,
+} from "./readinessSync.js";
+
+const FLAG_META = Object.freeze({
+  sna: { label: "SNA (Autonome)", fallbackHint: "HRV / FC repos / récupération vagale" },
+  snc: { label: "SNC (Neuromusculaire)", fallbackHint: "Handgrip, PVT-B, CMJ" },
+  tendon: { label: "Tendon (Cheville / Achille)", fallbackHint: "WBLT dorsiflexion & raideur" },
+});
+
+const FLAG_LABELS = Object.freeze({
+  GREEN: "VERT — Feu vert",
+  AMBER: "AMBRE — Vigilance",
+  RED: "ROUGE — Freiner",
+});
+
+/** @type {HTMLElement | null} */
+let activeContainer = null;
+
+function formatZ(z) {
+  if (typeof z !== "number" || !Number.isFinite(z)) return null;
+  return `z=${z >= 0 ? "+" : ""}${z.toFixed(2)}`;
+}
+
+function buildAxisHint(axis, lakeAxis) {
+  if (!lakeAxis) return FLAG_META[axis].fallbackHint;
+  const parts = [];
+  if (axis === "sna") {
+    const hz = formatZ(lakeAxis.hrv_z_28d);
+    const rz = formatZ(lakeAxis.rhr_z_28d);
+    if (hz) parts.push(`HRV ${hz}`);
+    if (rz) parts.push(`RHR ${rz}`);
+  } else if (axis === "snc") {
+    const hgz = formatZ(lakeAxis.handgrip_z_28d);
+    const pvtz = formatZ(lakeAxis.pvt_z_28d);
+    if (hgz) parts.push(`Handgrip ${hgz}`);
+    if (pvtz) parts.push(`PVT ${pvtz}`);
+  } else if (axis === "tendon") {
+    const wz = formatZ(lakeAxis.wblt_asym_z_28d);
+    if (wz) parts.push(`WBLT asym ${wz}`);
+    if (lakeAxis.ankle_stiffness_latest != null) {
+      parts.push(`Raideur ${lakeAxis.ankle_stiffness_latest}/5`);
+    }
+  }
+  return parts.length > 0 ? parts.join(" · ") : FLAG_META[axis].fallbackHint;
+}
+
+export async function mount(container, ctx = {}) {
+  unmount();
+  activeContainer = container;
+  const doc = ctx.doc ?? undefined;
+  const storage = ctx.storageImpl ?? null;
+  const bundle = typeof ctx.getBundle === "function" ? ctx.getBundle() : null;
+  const ledger = readEcosystemLedger(storage);
+  const lakeAxes = bundle?.cockpit_today?.axes ?? null;
+
+  // 1. Cartes SNA / SNC / Tendon
+  const flagsGrid = h("div", { __doc: doc, className: "flags-grid" });
+  for (const axis of ["sna", "snc", "tendon"]) {
+    const lakeAxis = lakeAxes?.[axis] ?? null;
+    const lakeFlag =
+      lakeAxis && ["GREEN", "AMBER", "RED"].includes(lakeAxis.status) ? lakeAxis.status : null;
+    const flagVal = ledger.readinessFlags[axis] || lakeFlag;
+
+    const badgeAttrs = { __doc: doc, className: "flag-badge" };
+    if (flagVal) {
+      badgeAttrs.dataset = { flag: flagVal };
+    }
+    flagsGrid.appendChild(
+      h(
+        "div",
+        { __doc: doc, className: "flag-card" },
+        h("span", { __doc: doc, className: "flag-label" }, FLAG_META[axis].label),
+        h("span", badgeAttrs, flagVal ? FLAG_LABELS[flagVal] ?? flagVal : "NON MESURÉ"),
+        h("span", { __doc: doc, className: "flag-hint tabular-nums" }, buildAxisHint(axis, lakeAxis))
+      )
+    );
+  }
+
+  // 2. Barre des seuils certifiés (si bundle présent)
+  const th = bundle?.context_metrics?.thresholds ?? null;
+  const thresholdChips = [];
+  if (th && typeof th === "object") {
+    for (const [label, obj] of [
+      ["eFTP", th.eftp_watts],
+      ["FTP", th.ftp_watts],
+      ["SV1", th.sv1_watts],
+      ["SV2", th.sv2_watts],
+      ["CP", th.cp_watts],
+    ]) {
+      if (obj && typeof obj.value === "number" && Number.isFinite(obj.value)) {
+        thresholdChips.push(
+          h(
+            "span",
+            { __doc: doc, className: "threshold-chip tabular-nums" },
+            `${label} ${Math.round(obj.value)}${obj.unit ? ` ${obj.unit}` : ""}`
+          )
+        );
+      }
+    }
+  }
+
+  // 3. Verrous d'interférence actifs
+  const locks = getActiveInterferenceLocks(Date.now(), storage);
+  const lockItems = [];
+  if (locks && typeof locks === "object") {
+    for (const [key, lock] of Object.entries(locks)) {
+      if (lock && lock.active) {
+        lockItems.push(
+          h(
+            "span",
+            { __doc: doc, className: "interference-chip" },
+            `⚠ Verrou ${key} (${Math.ceil(Number(lock.remainingHours || 0))} h restantes)`
+          )
+        );
+      }
+    }
+  }
+
+  const summaryCard = h(
+    "article",
+    { __doc: doc, className: "section-card" },
+    h(
+      "div",
+      { __doc: doc, className: "section-head" },
+      h("h2", { __doc: doc, className: "section-title" }, "Cockpit Readiness — SNA / SNC / Tendon"),
+      h(
+        "span",
+        { __doc: doc, className: "section-meta tabular-nums" },
+        bundle?.meta?.as_of ? `Lakehouse ${bundle.meta.as_of}` : "Mode local Ledger"
+      )
+    ),
+    flagsGrid,
+    thresholdChips.length > 0
+      ? h("div", { __doc: doc, className: "thresholds-bar" }, ...thresholdChips)
+      : null,
+    lockItems.length > 0
+      ? h("div", { __doc: doc, className: "interference-bar" }, ...lockItems)
+      : null
+  );
+
+  // 4. Parcours Matin guidé (« Check-in 2 min ») en 1 seul commit atomique
+  const inHgL = /** @type {HTMLInputElement} */ (
+    h("input", { __doc: doc, id: "ckHgL", type: "number", step: "0.1", min: "5", max: "120", placeholder: "kg" })
+  );
+  const inHgR = /** @type {HTMLInputElement} */ (
+    h("input", { __doc: doc, id: "ckHgR", type: "number", step: "0.1", min: "5", max: "120", placeholder: "kg" })
+  );
+  const inWbltL = /** @type {HTMLInputElement} */ (
+    h("input", { __doc: doc, id: "ckWbltL", type: "number", step: "0.1", min: "0", max: "25", placeholder: "cm" })
+  );
+  const inWbltR = /** @type {HTMLInputElement} */ (
+    h("input", { __doc: doc, id: "ckWbltR", type: "number", step: "0.1", min: "0", max: "25", placeholder: "cm" })
+  );
+  const inStiff = /** @type {HTMLInputElement} */ (
+    h("input", { __doc: doc, id: "ckStiff", type: "number", step: "1", min: "1", max: "5", value: "2" })
+  );
+  const inPvt = /** @type {HTMLInputElement} */ (
+    h("input", { __doc: doc, id: "ckPvt", type: "number", step: "1", min: "120", max: "600", placeholder: "ms" })
+  );
+  const inCmj = /** @type {HTMLInputElement} */ (
+    h("input", { __doc: doc, id: "ckCmj", type: "number", step: "0.1", min: "10", max: "90", placeholder: "cm" })
+  );
+  const checkinFeedback = h("p", { __doc: doc, className: "native-feedback", "aria-live": "polite" });
+
+  const checkinForm = h(
+    "form",
+    {
+      __doc: doc,
+      className: "native-form",
+      onSubmit: async (ev) => {
+        ev.preventDefault();
+        const dateIso = todayLocalIso();
+        const payload = {};
+        const intervalsPatch = {};
+        const ledgerFlags = {};
+        let filledCount = 0;
+
+        const hgL = Number(inHgL.value);
+        const hgR = Number(inHgR.value);
+        if (hgL > 0 && hgR > 0) {
+          const mean = Math.round(((hgL + hgR) / 2) * 100) / 100;
+          payload.handgrip_left = hgL;
+          payload.handgrip_right = hgR;
+          intervalsPatch.HandgripGauche = hgL;
+          intervalsPatch.HandgripDroit = hgR;
+          ledgerFlags.snc = "GREEN";
+          const prev = readLocalArray("handgrip_hist_v1", storage);
+          writeLocalArray(
+            "handgrip_hist_v1",
+            [{ date: dateIso, left: hgL, right: hgR, mean, flag: "GREEN" }, ...prev.filter((x) => x.date !== dateIso)],
+            120,
+            storage
+          );
+          filledCount += 1;
+        }
+
+        const wL = Number(inWbltL.value);
+        const wR = Number(inWbltR.value);
+        const stiff = Math.min(5, Math.max(1, Math.round(Number(inStiff.value) || 2)));
+        if (wL > 0 && wR > 0) {
+          const asym = Math.round(Math.abs(wL - wR) * 100) / 100;
+          const tFlag = stiff >= 4 || asym >= 2.0 ? "RED" : stiff >= 3 || asym >= 1.2 ? "AMBER" : "GREEN";
+          payload.wblt_left = wL;
+          payload.wblt_right = wR;
+          payload.wblt_asym = asym;
+          payload.ankle_stiffness = stiff;
+          intervalsPatch.WBLTG = wL;
+          intervalsPatch.WBLTD = wR;
+          intervalsPatch.WBLTAsym = asym;
+          intervalsPatch.RaideurCheville = stiff;
+          ledgerFlags.tendon = tFlag;
+          const prev = readLocalArray("wblt_logs", storage);
+          writeLocalArray(
+            "wblt_logs",
+            [{ date: dateIso, left: wL, right: wR, asym, stiffness: stiff, flag: tFlag }, ...prev.filter((x) => x.date !== dateIso)],
+            120,
+            storage
+          );
+          filledCount += 1;
+        }
+
+        const pvtVal = Number(inPvt.value);
+        if (pvtVal >= 120) {
+          const pFlag = pvtVal >= 285 ? "RED" : pvtVal >= 260 ? "AMBER" : "GREEN";
+          payload.pvt_median = pvtVal;
+          intervalsPatch.PvtMedian = pvtVal;
+          ledgerFlags.snc = pFlag === "RED" || ledgerFlags.snc === "RED" ? "RED" : pFlag;
+          filledCount += 1;
+        }
+
+        const cmjVal = Number(inCmj.value);
+        if (cmjVal >= 10) {
+          payload.cmj_height_cm = cmjVal;
+          intervalsPatch.CMJHeight = cmjVal;
+          if (!ledgerFlags.snc) ledgerFlags.snc = "GREEN";
+          if (!ledgerFlags.tendon) ledgerFlags.tendon = "GREEN";
+          filledCount += 1;
+        }
+
+        if (filledCount === 0) {
+          checkinFeedback.dataset.tone = "error";
+          checkinFeedback.textContent = "Renseigne au moins une étape (Handgrip, WBLT, PVT ou CMJ) avant de valider.";
+          return;
+        }
+
+        const res = await commitReadinessMeasurement({
+          sourceModule: "readiness-cockpit",
+          eventType: "wellness_checkin",
+          dateIso,
+          payload,
+          ledgerFlags,
+          intervalsPatch,
+          dataClient: ctx.dataClient ?? null,
+          storageImpl: storage,
+          fetchImpl: ctx.fetchImpl,
+        });
+
+        checkinFeedback.dataset.tone = "ok";
+        checkinFeedback.textContent = `Check-in Matin validé (${filledCount} mesure(s)) · Outbox: ${res.outbox.flushed ? "synchronisé PC" : "en file"} · ${res.intervals.message}`;
+        ctx.onReadinessUpdated?.();
+      },
+    },
+    h(
+      "div",
+      { __doc: doc, className: "native-field-grid" },
+      h("div", { __doc: doc, className: "field" }, h("label", { __doc: doc, for: "ckHgL" }, "1. Handgrip G (kg)"), inHgL),
+      h("div", { __doc: doc, className: "field" }, h("label", { __doc: doc, for: "ckHgR" }, "1. Handgrip D (kg)"), inHgR),
+      h("div", { __doc: doc, className: "field" }, h("label", { __doc: doc, for: "ckWbltL" }, "2. WBLT G (cm)"), inWbltL),
+      h("div", { __doc: doc, className: "field" }, h("label", { __doc: doc, for: "ckWbltR" }, "2. WBLT D (cm)"), inWbltR),
+      h("div", { __doc: doc, className: "field" }, h("label", { __doc: doc, for: "ckStiff" }, "2. Raideur Achille (1–5)"), inStiff),
+      h("div", { __doc: doc, className: "field" }, h("label", { __doc: doc, for: "ckPvt" }, "3. PVT médian (ms, opt.)"), inPvt),
+      h("div", { __doc: doc, className: "field" }, h("label", { __doc: doc, for: "ckCmj" }, "4. CMJ hauteur (cm, opt.)"), inCmj)
+    ),
+    h(
+      "div",
+      { __doc: doc, className: "native-actions" },
+      h("button", { __doc: doc, type: "submit", className: "btn btn-primary" }, "✓ Valider le Parcours Matin (1 commit)")
+    ),
+    checkinFeedback
+  );
+
+  const checkinCard = h(
+    "article",
+    { __doc: doc, className: "section-card" },
+    h(
+      "div",
+      { __doc: doc, className: "section-head" },
+      h("h2", { __doc: doc, className: "section-title" }, "⚡ Parcours Matin Guidé (Check-in 2 min)"),
+      h("span", { __doc: doc, className: "section-meta" }, "1 commit atomique → Ledger + Outbox + Intervals")
+    ),
+    checkinForm
+  );
+
+  // 5. Actions rapides 1-tap vers les 4 modules natifs Readiness
+  const quickModules = [
+    { id: "handgrip", icon: "✊", title: "Handgrip", desc: "Force bilatérale G/D & z-score SNC" },
+    { id: "wblt-ankle", icon: "🦶", title: "WBLT Cheville", desc: "Dorsiflexion G/D & raideur Achille" },
+    { id: "neuro-readiness", icon: "🧠", title: "Neuro PVT-B", desc: "Réflexes 10 essais (performance.now)" },
+    { id: "cmj", icon: "🦘", title: "CMJ Lab", desc: "Temps de vol, hauteur & RSI-mod" },
+  ];
+
+  const quickGrid = h(
+    "div",
+    { __doc: doc, className: "modules-grid" },
+    ...quickModules.map((qm) =>
+      h(
+        "button",
+        {
+          __doc: doc,
+          type: "button",
+          className: "module-card quick-module-btn",
+          onClick: () => ctx.openModuleById?.(qm.id),
+        },
+        h("strong", { __doc: doc, className: "module-card-title" }, `${qm.icon} ${qm.title}`),
+        h("span", { __doc: doc, className: "module-card-desc" }, qm.desc)
+      )
+    )
+  );
+
+  const shortcutsCard = h(
+    "article",
+    { __doc: doc, className: "section-card" },
+    h(
+      "div",
+      { __doc: doc, className: "section-head" },
+      h("h2", { __doc: doc, className: "section-title" }, "Tests unitaires 1-tap (vues SPA natives)"),
+      h("span", { __doc: doc, className: "section-meta" }, "4/4 hors iframe")
+    ),
+    quickGrid
+  );
+
+  clearEl(container);
+  container.appendChild(
+    h("div", { __doc: doc, className: "native-view-stack" }, summaryCard, checkinCard, shortcutsCard)
+  );
+}
+
+export function unmount() {
+  if (activeContainer) {
+    clearEl(activeContainer);
+    activeContainer = null;
+  }
+}

@@ -53,6 +53,12 @@ import {
   DATA_MODES,
   createDataClient,
 } from "../shared/dataClient.js";
+import { createCoachDrawer } from "../shared/coachDrawer.js";
+import * as handgripView from "../modules/readiness/handgrip/view.js";
+import * as wbltView from "../modules/readiness/wblt-ankle/view.js";
+import * as neuroView from "../modules/readiness/neuro-readiness/view.js";
+import * as cmjView from "../modules/readiness/cmj/view.js";
+import * as cockpitView from "../modules/readiness/cockpitView.js";
 import {
   MIGRATION_SCHEMA_VERSION,
   exportMigrationBackupJson,
@@ -180,8 +186,8 @@ describe("sw.js & garde-fous Qualité/Sécurité", () => {
     assert.match(swSource, /caches\.delete\s*\(/);
   });
 
-  it("utilise CACHE_VERSION sport-hub-v11 stratifié en 2 paliers (< 260 Ko Palier 0) et couvre 100 % des assets runtime", () => {
-    assert.match(swSource, /const\s+CACHE_VERSION\s*=\s*"sport-hub-v11"\s*;/);
+  it("utilise CACHE_VERSION sport-hub-v12 stratifié en 2 paliers (< 260 Ko Palier 0) et couvre 100 % des assets runtime", () => {
+    assert.match(swSource, /const\s+CACHE_VERSION\s*=\s*"sport-hub-v12"\s*;/);
     const t0Match = swSource.match(/const\s+TIER0_ASSETS\s*=\s*\[([\s\S]*?)\];/);
     const t1Match = swSource.match(/const\s+TIER1_ASSETS\s*=\s*\[([\s\S]*?)\];/);
     assert.ok(t0Match, "TIER0_ASSETS introuvable dans sw.js");
@@ -1419,5 +1425,95 @@ describe("Lot 1 — shared/dataClient.js (Dual-Mode LIVE_PC -> DRIVE_SNAPSHOT AE
     assert.equal(offRes.bundle.context_metrics.thresholds.eftp_watts.value, 305);
     assert.ok(offRes.fetchedAt);
     assert.ok(bridgeEvents.some((e) => e.type === HUB_EVENTS.SNAPSHOT_UPDATED));
+  });
+});
+
+describe("Lot 2 — Vues SPA natives Readiness, Cockpit Matin & Coach Drawer", () => {
+  it("exporte mount/unmount sur les 4 modules Readiness + cockpitView et nettoie le conteneur au unmount()", async () => {
+    const doc = createMinimalDocument();
+    const storeMap = new Map();
+    const storage = {
+      getItem: (k) => (storeMap.has(k) ? storeMap.get(k) : null),
+      setItem: (k, v) => storeMap.set(k, String(v)),
+      removeItem: (k) => storeMap.delete(k),
+    };
+    const fakeBundle = {
+      meta: { as_of: "2026-12-13" },
+      context_metrics: {
+        thresholds: {
+          eftp_watts: { value: 308, unit: "W" },
+          sv1_watts: { value: 230, unit: "W" },
+          sv2_watts: { value: 285, unit: "W" },
+        },
+      },
+      cockpit_today: {
+        axes: {
+          sna: { status: "GREEN", hrv_z_28d: 0.42 },
+          snc: { status: "AMBER", handgrip_z_28d: -0.85, pvt_z_28d: 0.1 },
+          tendon: { status: "GREEN", wblt_asym_z_28d: 0.05 },
+        },
+      },
+    };
+
+    const views = [
+      ["handgrip", handgripView],
+      ["wblt-ankle", wbltView],
+      ["neuro-readiness", neuroView],
+      ["cmj", cmjView],
+      ["cockpit", cockpitView],
+    ];
+
+    for (const [name, mod] of views) {
+      assert.equal(typeof mod.mount, "function", `${name} doit exporter mount()`);
+      assert.equal(typeof mod.unmount, "function", `${name} doit exporter unmount()`);
+      const container = doc.createElement("section");
+      await mod.mount(container, {
+        doc,
+        storageImpl: storage,
+        getBundle: () => fakeBundle,
+      });
+      assert.ok(container.children.length > 0, `${name} doit rendre du DOM natif`);
+      mod.unmount();
+      assert.equal(container.children.length, 0, `${name}.unmount() doit nettoyer le conteneur`);
+    }
+
+    // Calcul physique CMJ : h = g * t^2 / 8 (550 ms -> 37.1 cm)
+    assert.equal(cmjView.flightTimeMsToHeightCm(550), 37.1);
+  });
+
+  it("garantit zéro innerHTML, zéro outerHTML et zéro attribut inline on*= dans les vues natives Lot 2 et coachDrawer.js", () => {
+    const nativeFiles = [
+      "shared/coachDrawer.js",
+      "modules/readiness/readinessSync.js",
+      "modules/readiness/cockpitView.js",
+      "modules/readiness/handgrip/view.js",
+      "modules/readiness/wblt-ankle/view.js",
+      "modules/readiness/neuro-readiness/view.js",
+      "modules/readiness/cmj/view.js",
+    ];
+    for (const rel of nativeFiles) {
+      const src = readUtf8(rel);
+      assert.equal(/\.(?:innerHTML|outerHTML|insertAdjacentHTML)\b/.test(src), false, `${rel} interdit innerHTML/outerHTML`);
+      assert.equal(/\bon(?:click|change|input|submit)\s*=\s*["']/.test(src), false, `${rel} interdit les attributs inline on*=`);
+    }
+
+    // Vérification du rail desktop >= 1024px et du registre nativeModule
+    const css = readUtf8("styles.css");
+    assert.match(css, /@media\s*\(\s*min-width:\s*1024px\s*\)/);
+    const reg = JSON.parse(readUtf8("config/modules.registry.json"));
+    const nativeReadiness = reg.modules.filter((m) => m.tab === "readiness");
+    assert.equal(nativeReadiness.length, 4);
+    for (const m of nativeReadiness) {
+      assert.equal(m.kind, "native");
+      assert.ok(existsRel(m.nativeModule), `Module natif introuvable: ${m.nativeModule}`);
+    }
+
+    // Vérification instance coachDrawer
+    const drawer = createCoachDrawer({
+      getContext: () => ({ moduleId: "handgrip", tabId: "readiness", bundle: null }),
+    });
+    assert.equal(drawer.isOpen(), false);
+    drawer.close();
+    drawer.destroy();
   });
 });

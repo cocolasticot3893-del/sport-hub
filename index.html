@@ -51,6 +51,15 @@
           <span class="status-dot" aria-hidden="true"></span>
           <span id="hubStatusText">Coffre-fort incomplet</span>
         </span>
+        <button
+          id="btnOpenCoachDrawer"
+          type="button"
+          class="btn btn-sm"
+          aria-haspopup="dialog"
+          title="Ouvrir le tiroir Coach Gemini & Aide contextuelle"
+        >
+          ✨ Coach / ?
+        </button>
         <button id="btnOpenSettings" type="button" class="btn btn-sm" aria-haspopup="dialog">
           ⚙ Paramètres
         </button>
@@ -81,6 +90,13 @@
         <div id="tabModulesGrid" class="modules-grid"></div>
       </article>
     </section>
+
+    <section
+      id="nativeViewHost"
+      class="native-view-host"
+      hidden
+      aria-label="Vue native Sport Hub"
+    ></section>
 
     <section id="moduleStage" class="module-stage" hidden aria-label="Module actif">
       <iframe
