@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta
     http-equiv="Content-Security-Policy"
-    content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' blob:; connect-src 'self' http://127.0.0.1:8091 https://*.ts.net https://intervals.icu https://generativelanguage.googleapis.com https://script.google.com https://script.googleusercontent.com; frame-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self';"
+    content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' blob:; connect-src 'self' http://127.0.0.1:8091 https://*.ts.net https://intervals.icu https://generativelanguage.googleapis.com https://script.google.com https://script.googleusercontent.com; frame-src 'none'; worker-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self';"
   />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="theme-color" content="#0E141E" />
@@ -97,16 +97,9 @@
       hidden
       aria-label="Vue native Sport Hub"
     ></section>
-
-    <section id="moduleStage" class="module-stage" hidden aria-label="Module actif">
-      <iframe
-        id="moduleFrame"
-        class="module-frame"
-        title="Module Sport Hub"
-        loading="eager"
-      ></iframe>
-    </section>
   </main>
+
+  <aside id="sessionMiniBar" class="session-minibar" hidden aria-live="polite"></aside>
 
   <nav class="bottom-nav" aria-label="Navigation principale">
     <div id="bottomNavInner" class="bottom-nav-inner"></div>

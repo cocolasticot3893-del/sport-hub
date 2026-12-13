@@ -168,6 +168,26 @@ export function createCoachDrawer({
         ...guide.tips.map((tip) => h("li", null, tip))
       )
     );
+    const liveCtx = getContext ? getContext() : { moduleId: null, tabId: "readiness", bundle: null };
+    const b = liveCtx.bundle;
+    const th = b?.context_metrics?.thresholds || {};
+    const ax = b?.cockpit_today?.axes || {};
+    const ctxBadges = [];
+    ctxBadges.push(b?.meta?.as_of ? `Snapshot ${b.meta.as_of}` : "Mode local (sans snapshot)");
+    if (th?.eftp_watts?.value) ctxBadges.push(`eFTP ${Math.round(th.eftp_watts.value)}W`);
+    if (th?.sv1_watts?.value && th?.sv2_watts?.value) {
+      ctxBadges.push(`SV1/SV2 ${Math.round(th.sv1_watts.value)}/${Math.round(th.sv2_watts.value)}W`);
+    }
+    if (ax?.sna?.status || ax?.snc?.status || ax?.tendon?.status) {
+      ctxBadges.push(`Feux ${ax?.sna?.status || "—"}/${ax?.snc?.status || "—"}/${ax?.tendon?.status || "—"}`);
+    }
+    guideBoxEl.appendChild(
+      h(
+        "div",
+        { className: "interference-bar", "aria-label": "Contexte injecté au Coach IA" },
+        ...ctxBadges.map((txt) => h("span", { className: "seance-badge tabular-nums" }, txt))
+      )
+    );
     guideBoxEl.appendChild(
       h(
         "div",

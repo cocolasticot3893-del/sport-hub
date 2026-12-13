@@ -14,8 +14,6 @@ import {
   createVault,
 } from "../../../shared/vault.js";
 
-const GITHUB_PAGES_ORIGIN = "https://cocolasticot3893-del.github.io";
-
 export const SISTER_APP_KEYS = Object.freeze([
   "webstrength",
   "webbreath",
@@ -29,16 +27,22 @@ export const SISTER_APP_KEYS = Object.freeze([
 ]);
 
 /**
- * Carte par défaut des URLs des applications sœurs de l'écosystème 01_SPORT_BIO.
+ * Carte SPA interne des routes des modules de l'écosystème 01_SPORT_BIO (100 % zéro-iframe).
  * @type {Readonly<Record<string, string>>}
  */
-export const DEFAULT_SISTER_APP_URLS = Object.freeze(
-  Object.fromEntries(
-    SISTER_APP_KEYS.map((app) => [app, `${GITHUB_PAGES_ORIGIN}/${app}/`])
-  )
-);
+export const DEFAULT_SISTER_APP_URLS = Object.freeze({
+  webstrength: "#seances/webstrength",
+  webbreath: "#seances/webbreath",
+  webrecovery: "#seances/webrecovery",
+  webmental: "#seances/webmental",
+  "neuro-readiness": "#readiness/neuro-readiness",
+  "wblt-ankle-pwa": "#readiness/wblt-ankle",
+  "reset-t6t7-pwa": "#seances/reset-t6t7",
+  "tabatapro-pwa": "#seances/tabatapro",
+  "handgrip-pwa": "#readiness/handgrip",
+});
 
-/** Alias pratique pour l'accès direct aux URLs par défaut. */
+/** Alias pratique pour l'accès direct aux routes internes par défaut. */
 export const SISTER_APP_URLS = DEFAULT_SISTER_APP_URLS;
 
 /**
@@ -71,6 +75,9 @@ function normalizeSisterAppUrl(rawUrl, fallbackUrl) {
     return fallbackUrl;
   }
   const trimmed = rawUrl.trim();
+  if (/^#[a-z0-9/_-]+$/i.test(trimmed)) {
+    return trimmed;
+  }
   let parsed;
   try {
     parsed = new URL(trimmed);

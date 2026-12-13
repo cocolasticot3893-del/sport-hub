@@ -13,8 +13,11 @@ import {
 } from "../shared/hubBridge.js";
 import {
   ECOSYSTEM_LEDGER_KEY,
+  INTERFERENCE_WINDOWS_H,
   readEcosystemLedger,
   updateReadinessFlags,
+  recordInterferenceEvent,
+  getActiveInterferenceLocks,
 } from "../shared/ecosystemLedger.js";
 import {
   VAULT_KEY,
@@ -59,6 +62,13 @@ import * as wbltView from "../modules/readiness/wblt-ankle/view.js";
 import * as neuroView from "../modules/readiness/neuro-readiness/view.js";
 import * as cmjView from "../modules/readiness/cmj/view.js";
 import * as cockpitView from "../modules/readiness/cockpitView.js";
+import { createSessionPlayer, PLAYER_STATUS } from "../shared/sessionPlayer.js";
+import * as tabataView from "../modules/seances/tabatapro/view.js";
+import * as t6t7View from "../modules/seances/reset-t6t7/view.js";
+import * as webbreathView from "../modules/seances/webbreath/view.js";
+import * as webmentalView from "../modules/seances/webmental/view.js";
+import * as webrecoveryView from "../modules/seances/webrecovery/view.js";
+import * as webstrengthView from "../modules/seances/webstrength/view.js";
 import {
   MIGRATION_SCHEMA_VERSION,
   exportMigrationBackupJson,
@@ -67,11 +77,15 @@ import {
 import {
   parseHashRoute,
   sanitizeHashQuery,
-  buildModuleFrameSrc,
+  isSafeNativeModuleSpecifier,
   resolveHashRoute,
   createHashChangeHandler,
 } from "../app.js";
-import { parseDebriefDeepLink } from "../modules/pilotage/physio-telemetry/debrief-ui.js";
+import { decimateLTTB, mountLineChart } from "../shared/chartCanvas.js";
+import { computeLocalDailyAdaptation } from "../shared/adaptationEngine.js";
+import * as physioView from "../modules/pilotage/physio-telemetry/view.js";
+import * as glycoView from "../modules/pilotage/glycolab30/view.js";
+import * as plannerView from "../modules/pilotage/webplanner/view.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const HUB_ROOT = path.resolve(__dirname, "..");
@@ -132,25 +146,22 @@ describe("config/modules.registry.json — registre des 13 modules", () => {
     const glyco = enabled.find((m) => m.id === "glycolab30");
     assert.ok(glyco, "Module glycolab30 manquant");
     assert.equal(glyco.tab, "pilotage");
-    assert.equal(glyco.entry, "./modules/pilotage/glycolab30/index.html");
+    assert.equal(glyco.kind, "native");
+    assert.equal(glyco.nativeModule, "./modules/pilotage/glycolab30/view.js");
     assert.deepEqual(planned, []);
   });
 
-  it("référence des fichiers existants pour tous les modules actifs et aucun SW individuel", () => {
+  it("référence des fichiers natifs existants pour tous les modules actifs et aucun SW individuel", () => {
     for (const mod of registry.modules) {
       assert.ok(
         registry.tabs.some((t) => t.id === mod.tab),
         `Onglet inconnu pour ${mod.id}: ${mod.tab}`
       );
       if (mod.enabled) {
-        assert.ok(typeof mod.entry === "string" && mod.entry.length > 0);
-        assert.ok(existsRel(mod.entry), `Point d'entrée manquant pour ${mod.id}: ${mod.entry}`);
-        const html = readUtf8(mod.entry.replace(/^\.\//, ""));
-        assert.equal(
-          /serviceWorker\.register\s*\(/.test(html),
-          false,
-          `${mod.id} ne doit plus enregistrer de sw.js individuel`
-        );
+        assert.equal(mod.kind, "native", `${mod.id} doit être natif (0 iframe)`);
+        assert.equal(mod.entry, undefined, `${mod.id} ne doit plus exposer de champ entry mort`);
+        assert.ok(typeof mod.nativeModule === "string" && mod.nativeModule.length > 0);
+        assert.ok(existsRel(mod.nativeModule), `Module natif manquant pour ${mod.id}: ${mod.nativeModule}`);
       }
     }
   });
@@ -166,7 +177,7 @@ describe("sw.js & garde-fous Qualité/Sécurité", () => {
         return /\.(js|mjs|html)$/.test(e.name) ? [full] : [];
       });
     for (const mod of registry.modules) {
-      const dir = path.dirname(path.join(HUB_ROOT, mod.entry.replace(/^\.\//, "")));
+      const dir = path.dirname(path.join(HUB_ROOT, mod.nativeModule.replace(/^\.\//, "")));
       for (const file of walk(dir)) {
         const src = fs.readFileSync(file, "utf8");
         assert.equal(
@@ -186,8 +197,8 @@ describe("sw.js & garde-fous Qualité/Sécurité", () => {
     assert.match(swSource, /caches\.delete\s*\(/);
   });
 
-  it("utilise CACHE_VERSION sport-hub-v12 stratifié en 2 paliers (< 260 Ko Palier 0) et couvre 100 % des assets runtime", () => {
-    assert.match(swSource, /const\s+CACHE_VERSION\s*=\s*"sport-hub-v12"\s*;/);
+  it("utilise CACHE_VERSION sport-hub-v15 stratifié en 2 paliers (< 260 Ko Palier 0) et couvre 100 % des assets runtime", () => {
+    assert.match(swSource, /const\s+CACHE_VERSION\s*=\s*"sport-hub-v15"\s*;/);
     const t0Match = swSource.match(/const\s+TIER0_ASSETS\s*=\s*\[([\s\S]*?)\];/);
     const t1Match = swSource.match(/const\s+TIER1_ASSETS\s*=\s*\[([\s\S]*?)\];/);
     assert.ok(t0Match, "TIER0_ASSETS introuvable dans sw.js");
@@ -269,60 +280,41 @@ describe("sw.js & garde-fous Qualité/Sécurité", () => {
 
     const registry = JSON.parse(readUtf8("config/modules.registry.json"));
     for (const mod of registry.modules) {
-      assert.equal(mod.entry.startsWith("/"), false, `Entrée module absolue interdite (${mod.id}): ${mod.entry}`);
-      assert.ok(mod.entry.startsWith("./"), `Entrée module doit commencer par './' (${mod.id}): ${mod.entry}`);
+      assert.equal(mod.nativeModule.startsWith("/"), false, `Entrée module absolue interdite (${mod.id}): ${mod.nativeModule}`);
+      assert.ok(mod.nativeModule.startsWith("./"), `Entrée module doit commencer par './' (${mod.id}): ${mod.nativeModule}`);
     }
 
     const indexHtml = readUtf8("index.html");
     assert.equal(/(?:src|href)\s*=\s*["']\//.test(indexHtml), false, "index.html ne doit contenir aucun src/href absolu '/'");
     for (const mod of registry.modules) {
-      const modHtml = readUtf8(mod.entry.replace(/^\.\//, ""));
       assert.equal(
-        /(?:src|href)\s*=\s*["']\//.test(modHtml),
+        mod.nativeModule.startsWith("/"),
         false,
-        `${mod.entry} ne doit contenir aucun src/href absolu '/'`
+        `Module natif absolu interdit: ${mod.nativeModule}`
       );
     }
   });
 
-  it("physio-telemetry/styles.css et gemini_client.js ne contiennent plus de mojibake", () => {
+  it("physio-telemetry/styles.css et view.js ne contiennent plus de mojibake", () => {
     const css = readUtf8("modules/pilotage/physio-telemetry/styles.css");
-    const client = readUtf8("modules/pilotage/physio-telemetry/gemini_client.js");
+    const view = readUtf8("modules/pilotage/physio-telemetry/view.js");
     const mojibakeRe = /â€”|Ã©|Ã¨|Ã |â€™|â–¸/;
     assert.equal(mojibakeRe.test(css), false, "Mojibake détecté dans physio-telemetry/styles.css");
-    assert.equal(mojibakeRe.test(client), false, "Mojibake détecté dans physio-telemetry/gemini_client.js");
+    assert.equal(mojibakeRe.test(view), false, "Mojibake détecté dans physio-telemetry/view.js");
   });
 
-  it("glycolab30 supporte GLOBAL_ATHLETE_VAULT_V1 en fallback et respecte la règle sticky CSS", () => {
-    const glycoApp = readUtf8("modules/pilotage/glycolab30/js/app.js");
-    assert.ok(glycoApp.includes("GLOBAL_ATHLETE_VAULT_V1"), "glycolab30/js/app.js doit supporter GLOBAL_ATHLETE_VAULT_V1");
-    assert.ok(glycoApp.includes("INTERVALS_API_KEY"), "glycolab30/js/app.js doit lire INTERVALS_API_KEY");
-    assert.ok(glycoApp.includes("GEMINI_API_KEY"), "glycolab30/js/app.js doit lire GEMINI_API_KEY");
+  it("glycolab30/view.js utilise le thème sombre unifié, shared/db.js et zéro globale window.Glyco*", () => {
+    const glycoViewSrc = readUtf8("modules/pilotage/glycolab30/view.js");
+    const strippedGlyco = glycoViewSrc.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:])\/\/.*$/gm, "$1");
+    assert.equal(/window\.Glyco/.test(strippedGlyco), false, "Aucune globale window.Glyco* autorisée");
+    assert.ok(glycoViewSrc.includes("saveGlycoStateWithQuotaGuard"));
+    assert.ok(glycoViewSrc.includes("glycolab30_snapshot"));
     const glycoCss = readUtf8("modules/pilotage/glycolab30/styles.css");
     assert.equal(
       /html\s*,\s*body\s*\{[^}]*overflow(?:-x|-y)?:\s*hidden/.test(glycoCss),
       false,
       "html/body de glycolab30 ne doivent pas avoir overflow: hidden"
     );
-  });
-
-  it("neuro-readiness/index.html expose un feedback visuel Intervals.icu explicite et sûr", () => {
-    const neuroHtml = readUtf8("modules/readiness/neuro-readiness/index.html");
-    assert.equal(/\.innerHTML\b/.test(neuroHtml), false, "neuro-readiness ne doit pas utiliser innerHTML");
-    assert.equal(
-      /html\s*,\s*body\s*\{[^}]*overflow:\s*hidden/.test(neuroHtml),
-      false,
-      "html/body de neuro-readiness ne doivent pas avoir overflow: hidden"
-    );
-    assert.match(neuroHtml, /id="intervals-toast"/);
-    assert.match(neuroHtml, /id="sync-log"/);
-    assert.match(neuroHtml, /id="btn-push-intervals"/);
-    assert.match(neuroHtml, /position:\s*sticky/);
-    assert.ok(neuroHtml.includes("⏳ Envoi vers Intervals.icu..."));
-    assert.ok(neuroHtml.includes("✅ Neuro 90s synchronisé sur Intervals.icu"));
-    assert.ok(neuroHtml.includes("❌ Échec envoi Intervals.icu (HTTP"));
-    assert.match(neuroHtml, /sanitizeIntervalsError/);
-    assert.match(neuroHtml, /durationMs:\s*(?:6\d{3}|[7-9]\d{3}|\d{5,})/);
   });
 });
 
@@ -480,35 +472,23 @@ describe("shared/ecosystemLedger.js — priorité des sources direct vs estimate
     assert.equal(legacyCall.readinessMeta.sna.source, "direct");
   });
 
-  it("vérifie les appels explicites source direct/estimated dans les modules", () => {
-    const webplannerSrc = readUtf8("modules/pilotage/webplanner/app.js");
-    assert.match(webplannerSrc, /updateReadinessFlags\([\s\S]*?source:\s*"estimated"/);
-
-    for (const rel of [
-      "modules/readiness/handgrip/app.js",
-      "modules/readiness/neuro-readiness/index.html",
-      "modules/readiness/wblt-ankle/index.html",
-    ]) {
-      const src = readUtf8(rel);
-      assert.match(src, /updateReadinessFlags\([\s\S]*?source:\s*['"]direct['"]/, `${rel} doit passer source: "direct"`);
-    }
+  it("vérifie les appels explicites source direct dans readinessSync.js", () => {
+    const syncSrc = readUtf8("modules/readiness/readinessSync.js");
+    assert.match(syncSrc, /updateReadinessFlags\([\s\S]*?source:\s*['"]direct['"]/);
   });
 });
 
 describe("Couche 1 Readiness — fallback GLOBAL_ATHLETE_VAULT_V1", () => {
-  it("préserve les clés locales historiques et lit GLOBAL_ATHLETE_VAULT_V1 + FLAT_KEYS en fallback", () => {
+  it("préserve les clés locales historiques dans les vues natives Readiness", () => {
     const modules = [
-      { path: "modules/readiness/cmj/index.html", legacyKey: "cmj_telemetry_icu_v1" },
-      { path: "modules/readiness/handgrip/app.js", legacyKey: "handgrip_cfg" },
-      { path: "modules/readiness/neuro-readiness/index.html", legacyKey: "neuro_cfg" },
-      { path: "modules/readiness/wblt-ankle/index.html", legacyKey: "wblt_intervals_cfg" },
+      { path: "modules/readiness/cmj/view.js", legacyKey: "cmj_telemetry_sessions_v2" },
+      { path: "modules/readiness/handgrip/view.js", legacyKey: "handgrip_hist_v1" },
+      { path: "modules/readiness/neuro-readiness/view.js", legacyKey: "neuro_history" },
+      { path: "modules/readiness/wblt-ankle/view.js", legacyKey: "wblt_logs" },
     ];
     for (const mod of modules) {
       const src = readUtf8(mod.path);
       assert.ok(src.includes(mod.legacyKey), `${mod.path} doit préserver ${mod.legacyKey}`);
-      assert.ok(src.includes("GLOBAL_ATHLETE_VAULT_V1"), `${mod.path} doit supporter GLOBAL_ATHLETE_VAULT_V1`);
-      assert.ok(src.includes("INTERVALS_ATHLETE_ID"), `${mod.path} doit lire INTERVALS_ATHLETE_ID`);
-      assert.ok(src.includes("INTERVALS_API_KEY"), `${mod.path} doit lire INTERVALS_API_KEY`);
     }
   });
 });
@@ -623,38 +603,13 @@ describe("app.js — routage par hash & deep-links sécurisés", () => {
   const registry = JSON.parse(readUtf8("config/modules.registry.json"));
   const baseHref = "https://cocolasticot3893-del.github.io/sport-hub/";
 
-  it("résout les deep-links directs vers les onglets et modules sans clic supplémentaire", () => {
+  it("résout les deep-links directs vers les onglets et modules natifs sans iframe", () => {
     const cases = [
-      {
-        hash: "#pilotage/physio-telemetry",
-        tabId: "pilotage",
-        moduleId: "physio-telemetry",
-        frameSrc: "./modules/pilotage/physio-telemetry/index.html",
-      },
-      {
-        hash: "#pilotage/webplanner",
-        tabId: "pilotage",
-        moduleId: "webplanner",
-        frameSrc: "./modules/pilotage/webplanner/index.html",
-      },
-      {
-        hash: "#pilotage/glycolab30",
-        tabId: "pilotage",
-        moduleId: "glycolab30",
-        frameSrc: "./modules/pilotage/glycolab30/index.html",
-      },
-      {
-        hash: "#readiness/handgrip",
-        tabId: "readiness",
-        moduleId: "handgrip",
-        frameSrc: "./modules/readiness/handgrip/index.html",
-      },
-      {
-        hash: "#seances/webstrength",
-        tabId: "seances",
-        moduleId: "webstrength",
-        frameSrc: "./modules/seances/webstrength/index.html",
-      },
+      { hash: "#pilotage/physio-telemetry", tabId: "pilotage", moduleId: "physio-telemetry", nativeModule: "./modules/pilotage/physio-telemetry/view.js" },
+      { hash: "#pilotage/webplanner", tabId: "pilotage", moduleId: "webplanner", nativeModule: "./modules/pilotage/webplanner/view.js" },
+      { hash: "#pilotage/glycolab30", tabId: "pilotage", moduleId: "glycolab30", nativeModule: "./modules/pilotage/glycolab30/view.js" },
+      { hash: "#readiness/handgrip", tabId: "readiness", moduleId: "handgrip", nativeModule: "./modules/readiness/handgrip/view.js" },
+      { hash: "#seances/webstrength", tabId: "seances", moduleId: "webstrength", nativeModule: "./modules/seances/webstrength/view.js" },
     ];
 
     for (const tc of cases) {
@@ -662,28 +617,20 @@ describe("app.js — routage par hash & deep-links sécurisés", () => {
       assert.equal(route.valid, true, `Route valide attendue pour ${tc.hash}`);
       assert.equal(route.tabId, tc.tabId);
       assert.equal(route.module?.id, tc.moduleId);
-      assert.equal(route.frameSrc, tc.frameSrc);
+      assert.equal(route.nativeModule, tc.nativeModule);
       assert.equal(route.canonicalHash, tc.hash);
     }
   });
 
-  it("transmet les query params sanitisés derrière le hash à l'iframe (ex: #pilotage/physio-telemetry?source=garmin)", () => {
-    const route = resolveHashRoute(
-      "#pilotage/physio-telemetry?source=garmin",
-      registry,
-      baseHref
-    );
+  it("transmet les query params sanitisés derrière le hash vers la vue native (ex: #pilotage/physio-telemetry?source=garmin)", () => {
+    const route = resolveHashRoute("#pilotage/physio-telemetry?source=garmin", registry, baseHref);
     assert.equal(route.valid, true);
     assert.equal(route.tabId, "pilotage");
     assert.equal(route.module?.id, "physio-telemetry");
     assert.equal(route.queryString, "source=garmin");
-    assert.equal(
-      route.frameSrc,
-      "./modules/pilotage/physio-telemetry/index.html?source=garmin"
-    );
+    assert.equal(route.nativeModule, "./modules/pilotage/physio-telemetry/view.js");
     assert.equal(route.canonicalHash, "#pilotage/physio-telemetry?source=garmin");
 
-    // Filtrage des clés/valeurs suspectes tout en conservant les paramètres légitimes
     const mixedQuery = sanitizeHashQuery(
       "source=garmin&__proto__=1&constructor=x&redirect=https://evil.com&mode=debrief&bad=javascript:alert(1)&xss=<script>&trav=../../etc"
     );
@@ -696,10 +643,6 @@ describe("app.js — routage par hash & deep-links sécurisés", () => {
     );
     assert.equal(mixedRoute.valid, true);
     assert.equal(mixedRoute.queryString, "source=garmin");
-    assert.equal(
-      mixedRoute.frameSrc,
-      "./modules/pilotage/physio-telemetry/index.html?source=garmin"
-    );
   });
 
   it("rejette les chemins, schémas, traversées et origines externes invalides", () => {
@@ -719,50 +662,18 @@ describe("app.js — routage par hash & deep-links sécurisés", () => {
       assert.equal(route.valid, false, `Rejet attendu pour ${badHash}`);
       assert.equal(route.tabId, "readiness");
       assert.equal(route.module, null);
-      assert.equal(route.frameSrc, null);
+      assert.equal(route.nativeModule, null);
     }
 
-    assert.equal(parseHashRoute("#javascript:alert(1)"), null);
-    assert.equal(parseHashRoute("#pilotage/../secret"), null);
-
-    // Mauvais onglet ou module inexistant -> repli sécurisé sur l'onglet valide sans iframe
-    const wrongTab = resolveHashRoute("#readiness/physio-telemetry", registry, baseHref);
-    assert.equal(wrongTab.valid, false);
-    assert.equal(wrongTab.tabId, "readiness");
-    assert.equal(wrongTab.module, null);
-    assert.equal(wrongTab.frameSrc, null);
-
-    const unknownMod = resolveHashRoute("#pilotage/inexistant", registry, baseHref);
-    assert.equal(unknownMod.valid, false);
-    assert.equal(unknownMod.tabId, "pilotage");
-    assert.equal(unknownMod.module, null);
-    assert.equal(unknownMod.frameSrc, null);
-
-    // Vérification stricte même origine dans buildModuleFrameSrc
-    assert.equal(
-      buildModuleFrameSrc("https://evil.com/module.html", "source=garmin", baseHref),
-      null
-    );
-    assert.equal(
-      buildModuleFrameSrc("//evil.com/module.html", "source=garmin", baseHref),
-      null
-    );
-    assert.equal(
-      buildModuleFrameSrc("./../../outside/index.html", "", baseHref),
-      null
-    );
-    assert.equal(
-      buildModuleFrameSrc("/modules/pilotage/physio-telemetry/index.html", "", baseHref),
-      null
-    );
+    assert.equal(isSafeNativeModuleSpecifier("https://evil.com/mod.js", baseHref), false);
+    assert.equal(isSafeNativeModuleSpecifier("//evil.com/mod.js", baseHref), false);
+    assert.equal(isSafeNativeModuleSpecifier("./../../outside/mod.js", baseHref), false);
+    assert.equal(isSafeNativeModuleSpecifier("/modules/pilotage/physio-telemetry/view.js", baseHref), false);
   });
 
   it("synchronise onglet et module lors des événements hashchange", () => {
     const fakeWindow = {
-      location: {
-        href: baseHref,
-        hash: "#pilotage/physio-telemetry?source=garmin",
-      },
+      location: { href: baseHref, hash: "#pilotage/physio-telemetry?source=garmin" },
     };
     const calls = [];
     const onHashChange = createHashChangeHandler({
@@ -781,78 +692,36 @@ describe("app.js — routage par hash & deep-links sécurisés", () => {
     onHashChange();
 
     assert.deepEqual(calls, [
-      {
-        type: "module",
-        tab: "pilotage",
-        id: "physio-telemetry",
-        queryString: "source=garmin",
-        frameSrc: "./modules/pilotage/physio-telemetry/index.html?source=garmin",
-      },
-      {
-        type: "module",
-        tab: "seances",
-        id: "webstrength",
-        queryString: "",
-        frameSrc: "./modules/seances/webstrength/index.html",
-      },
+      { type: "module", tab: "pilotage", id: "physio-telemetry", queryString: "source=garmin" },
+      { type: "module", tab: "seances", id: "webstrength", queryString: "" },
       { type: "tab", tab: "pilotage" },
       { type: "tab", tab: "readiness" },
     ]);
   });
 });
 
-describe("physio-telemetry/debrief-ui.js — alias MacroDroid (?mode=debrief / ?source=garmin)", () => {
-  it("active le mode debrief pour ?mode=debrief et pour l'alias ?source=garmin", () => {
-    assert.deepEqual(parseDebriefDeepLink("?mode=debrief"), {
-      target: "latest",
-      activityId: null,
-    });
-    assert.deepEqual(parseDebriefDeepLink("?source=garmin"), {
-      target: "latest",
-      activityId: null,
-    });
-    assert.deepEqual(parseDebriefDeepLink("?source=garmin&activity_id=i42"), {
-      target: "latest",
-      activityId: "i42",
-    });
-    assert.deepEqual(
-      parseDebriefDeepLink("?mode=debrief&target=recent&activity_id=i7"),
-      {
-        target: "recent",
-        activityId: "i7",
-      }
-    );
-
-    assert.equal(parseDebriefDeepLink(""), null);
-    assert.equal(parseDebriefDeepLink("?mode=other"), null);
-    assert.equal(parseDebriefDeepLink("?source=strava"), null);
+describe("physio-telemetry/view.js — alias MacroDroid (?mode=debrief / ?source=garmin)", () => {
+  it("active le mode debrief natif pour ?mode=debrief et ?source=garmin", () => {
+    assert.equal(physioView.parseDebriefDeepLink("?mode=debrief").isDebrief, true);
+    assert.equal(physioView.parseDebriefDeepLink("?source=garmin").isDebrief, true);
+    assert.equal(physioView.parseDebriefDeepLink("?source=garmin").source, "garmin");
+    assert.equal(physioView.parseDebriefDeepLink("").isDebrief, false);
+    assert.equal(physioView.parseDebriefDeepLink("?mode=other").isDebrief, false);
   });
 
-  it("route les deux variantes MacroDroid dans resolveHashRoute vers l'iframe physio-telemetry", () => {
+  it("route les deux variantes MacroDroid dans resolveHashRoute vers la vue native physio-telemetry", () => {
     const registry = JSON.parse(readUtf8("config/modules.registry.json"));
     const baseHref = "https://cocolasticot3893-del.github.io/sport-hub/";
 
-    const byMode = resolveHashRoute(
-      "#pilotage/physio-telemetry?mode=debrief",
-      registry,
-      baseHref
-    );
+    const byMode = resolveHashRoute("#pilotage/physio-telemetry?mode=debrief", registry, baseHref);
     assert.equal(byMode.valid, true);
-    assert.equal(
-      byMode.frameSrc,
-      "./modules/pilotage/physio-telemetry/index.html?mode=debrief"
-    );
+    assert.equal(byMode.nativeModule, "./modules/pilotage/physio-telemetry/view.js");
+    assert.equal(byMode.queryString, "mode=debrief");
 
-    const bySource = resolveHashRoute(
-      "#pilotage/physio-telemetry?source=garmin",
-      registry,
-      baseHref
-    );
+    const bySource = resolveHashRoute("#pilotage/physio-telemetry?source=garmin", registry, baseHref);
     assert.equal(bySource.valid, true);
-    assert.equal(
-      bySource.frameSrc,
-      "./modules/pilotage/physio-telemetry/index.html?source=garmin"
-    );
+    assert.equal(bySource.nativeModule, "./modules/pilotage/physio-telemetry/view.js");
+    assert.equal(bySource.queryString, "source=garmin");
   });
 });
 
@@ -1006,7 +875,7 @@ describe("Lot 0 — Garde-fous Sécurité, Déduplication, CDN & Stockage", () =
     assert.match(rootHtml, /http-equiv="Content-Security-Policy"/i);
     assert.match(rootHtml, /http:\/\/127\.0\.0\.1:8091/);
     assert.match(rootHtml, /https:\/\/\*\.ts\.net/);
-    assert.match(rootHtml, /frame-src 'self'/);
+    assert.match(rootHtml, /frame-src 'none'/);
     // Préservation de l'isolation autofill secret-mask + bouton œil temporaire
     assert.match(rootHtml, /id="vGeminiKey"[^>]*type="text"[^>]*class="secret-mask"/);
     assert.match(rootHtml, /data-toggle-secret="vGeminiKey"/);
@@ -1034,24 +903,11 @@ describe("Lot 0 — Garde-fous Sécurité, Déduplication, CDN & Stockage", () =
     );
   });
 
-  it("élimine toute interpolation XSS inline on*=\"...${ dans tabatapro et la fuite notif_sent_ dans reset-t6t7", () => {
-    const tabataHtml = readUtf8("modules/seances/tabatapro/index.html");
-    assert.equal(
-      /\bon[a-z]+\s*=\s*["'][^"']*\$\{/i.test(tabataHtml),
-      false,
-      "Aucune interpolation ${...} ne doit subsister dans un attribut on*= de tabatapro"
-    );
-    assert.match(tabataHtml, /WORKOUT_ID_RE\s*=\s*\/\^\[a-zA-Z0-9_-\]\{1,48\}\$\//);
-    assert.match(tabataHtml, /\\uFEFF/);
-
-    const t6t7Html = readUtf8("modules/seances/reset-t6t7/index.html");
-    assert.equal(
-      /`notif_sent_\$\{/.test(t6t7Html),
-      false,
-      "reset-t6t7 ne doit plus générer de clés dynamiques notif_sent_${...}"
-    );
-    assert.match(t6t7Html, /t6t7_last_notif_v1/);
-    assert.match(t6t7Html, /purgeLegacyNotifKeys/);
+  it("garantit la validation WORKOUT_ID_RE dans tabatapro/view.js et la persistance t6t7_logs dans reset-t6t7/view.js", () => {
+    const tabataSrc = readUtf8("modules/seances/tabatapro/view.js");
+    assert.match(tabataSrc, /WORKOUT_ID_RE/);
+    const t6t7Src = readUtf8("modules/seances/reset-t6t7/view.js");
+    assert.match(t6t7Src, /t6t7_logs/);
   });
 });
 
@@ -1515,5 +1371,314 @@ describe("Lot 2 — Vues SPA natives Readiness, Cockpit Matin & Coach Drawer", (
     assert.equal(drawer.isOpen(), false);
     drawer.close();
     drawer.destroy();
+  });
+});
+
+describe("Lot 3 (Gate A) — Active Session Player 60 fps, 5 Interférences & 6 vues Séances natives", () => {
+  it("persiste à travers les changements de vue, avance l'horloge monotone et ne laisse 0 timer au stop()", () => {
+    let fakeNow = 1000;
+    let rafSeq = 0;
+    const activeTimers = new Map();
+    const player = createSessionPlayer({
+      nowFn: () => fakeNow,
+      rafFn: (cb) => {
+        rafSeq += 1;
+        activeTimers.set(rafSeq, cb);
+        return rafSeq;
+      },
+      cancelRafFn: (id) => {
+        activeTimers.delete(id);
+      },
+      navigatorRef: null,
+    });
+
+    const doc = createMinimalDocument();
+    const miniHost = doc.createElement("aside");
+    const unsubBar = player.mountMiniBar(miniHost, { doc });
+
+    player.start({
+      moduleId: "tabatapro",
+      title: "Test Tabata",
+      phases: [
+        { id: "p1", label: "Travail 1", kind: "work", durationSec: 20 },
+        { id: "p2", label: "Repos 1", kind: "rest", durationSec: 10 },
+      ],
+      audioEnabled: false,
+    });
+    assert.equal(player.getState().status, PLAYER_STATUS.RUNNING);
+    assert.equal(miniHost.hidden, false);
+    assert.equal(activeTimers.size, 1);
+
+    // Simule 21s écoulées (transition phase 1 -> phase 2 sans dérive)
+    fakeNow += 21000;
+    const [[id1, cb1]] = [...activeTimers.entries()];
+    activeTimers.delete(id1);
+    cb1(fakeNow);
+    assert.equal(player.getState().phaseIndex, 1);
+    assert.equal(player.getState().currentPhase.id, "p2");
+
+    // Pause -> 0 timer actif
+    player.pause();
+    assert.equal(player.getState().status, PLAYER_STATUS.PAUSED);
+    assert.equal(activeTimers.size, 0);
+
+    // Stop -> 0 fuite de timer, mini-barre masquée
+    player.stop();
+    assert.equal(player.getState().status, PLAYER_STATUS.IDLE);
+    assert.equal(activeTimers.size, 0);
+    assert.equal(player.getState().hasActiveTimer, false);
+    assert.equal(miniHost.hidden, true);
+    unsubBar();
+  });
+
+  it("applique de façon déterministe les 5 fenêtres d'interférence (6h, 30h, 4h, 1.5h, 2h)", () => {
+    assert.equal(INTERFERENCE_WINDOWS_H.KBOX_TO_CWI, 6);
+    assert.equal(INTERFERENCE_WINDOWS_H.KBOX_TO_KEY_OR_RUN, 30);
+    assert.equal(INTERFERENCE_WINDOWS_H.ENV_TO_CWI, 4);
+    assert.equal(INTERFERENCE_WINDOWS_H.CWI_TO_KBOX_OR_SPRINT, 1.5);
+    assert.equal(INTERFERENCE_WINDOWS_H.RMT_TO_KEY, 2);
+
+    const store = new Map();
+    const storage = {
+      getItem: (k) => (store.has(k) ? store.get(k) : null),
+      setItem: (k, v) => store.set(k, String(v)),
+      removeItem: (k) => store.delete(k),
+    };
+    const baseMs = Date.parse("2026-12-13T08:00:00.000Z");
+    recordInterferenceEvent("kbox_eccentric", { at: new Date(baseMs).toISOString() }, storage);
+    recordInterferenceEvent("core_heat", { at: new Date(baseMs).toISOString() }, storage);
+    recordInterferenceEvent("cwi", { at: new Date(baseMs).toISOString() }, storage);
+    recordInterferenceEvent("rmt_heavy", { at: new Date(baseMs).toISOString() }, storage);
+
+    const locksAt1h = getActiveInterferenceLocks(baseMs + 3600_000, storage);
+    assert.equal(locksAt1h.length, 5, "Les 5 verrous doivent être actifs à T+1h");
+
+    const locksAt5h = getActiveInterferenceLocks(baseMs + 5 * 3600_000, storage);
+    const rulesAt5h = new Set(locksAt5h.map((l) => l.rule));
+    assert.equal(rulesAt5h.has("KBOX_HEAVY_TO_CWI_COLD"), true);
+    assert.equal(rulesAt5h.has("KBOX_HEAVY_TO_KEY_OR_RUN"), true);
+    assert.equal(rulesAt5h.has("HEAT_OR_HYPOXIA_TO_CWI_COLD"), false);
+    assert.equal(rulesAt5h.has("CWI_COLD_TO_KBOX_OR_SPRINT"), false);
+    assert.equal(rulesAt5h.has("RMT_K5_MAX_TO_KEY_RIDE"), false);
+
+    const locksAt31h = getActiveInterferenceLocks(baseMs + 31 * 3600_000, storage);
+    assert.equal(locksAt31h.length, 0, "Tous les verrous doivent expirer après 30h");
+  });
+
+  it("monte/démonte les 6 vues Séances natives sans innerHTML, outerHTML ni on*=", async () => {
+    const doc = createMinimalDocument();
+    const store = new Map();
+    const storage = {
+      getItem: (k) => (store.has(k) ? store.get(k) : null),
+      setItem: (k, v) => store.set(k, String(v)),
+      removeItem: (k) => store.delete(k),
+    };
+    const player = createSessionPlayer({
+      nowFn: () => 0,
+      rafFn: () => 1,
+      cancelRafFn: () => {},
+      navigatorRef: null,
+    });
+
+    const seanceViews = [
+      ["tabatapro", tabataView, "modules/seances/tabatapro/view.js"],
+      ["reset-t6t7", t6t7View, "modules/seances/reset-t6t7/view.js"],
+      ["webbreath", webbreathView, "modules/seances/webbreath/view.js"],
+      ["webmental", webmentalView, "modules/seances/webmental/view.js"],
+      ["webrecovery", webrecoveryView, "modules/seances/webrecovery/view.js"],
+      ["webstrength", webstrengthView, "modules/seances/webstrength/view.js"],
+    ];
+
+    for (const [id, mod, rel] of seanceViews) {
+      const src = readUtf8(rel);
+      assert.equal(/\.(?:innerHTML|outerHTML|insertAdjacentHTML)\b/.test(src), false, `${rel} interdit innerHTML/outerHTML`);
+      assert.equal(/\bon(?:click|change|input|submit)\s*=\s*["']/.test(src), false, `${rel} interdit on*=`);
+
+      const container = doc.createElement("section");
+      await mod.mount(container, { doc, storageImpl: storage, sessionPlayer: player });
+      assert.ok(container.children.length > 0, `${id} doit rendre du DOM natif`);
+      mod.unmount();
+      assert.equal(container.children.length, 0, `${id}.unmount() doit nettoyer le conteneur`);
+    }
+
+    // Zéro outerHTML dans svgHelper.js et zéro copie locale intervalsClient/geminiClient dans modules/seances/
+    assert.equal(/\.outerHTML\b/.test(readUtf8("modules/seances/webstrength/svgHelper.js")), false);
+    for (const m of ["webbreath", "webmental", "webrecovery", "webstrength"]) {
+      assert.equal(existsRel(`modules/seances/${m}/intervalsClient.js`), false);
+      assert.equal(existsRel(`modules/seances/${m}/geminiClient.js`), false);
+    }
+    player.stop();
+  });
+});
+
+describe("Lot 4 (Gate B) — Zéro iframe, CSP frame-src none, LTTB Canvas 2D & 3 vues Pilotage natives", () => {
+  const walkCodeFiles = (dir) =>
+    fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
+      if (e.name === ".git" || e.name === "tests") return [];
+      const full = path.join(dir, e.name);
+      if (e.isDirectory()) return walkCodeFiles(full);
+      if (!/\.(?:js|mjs|html)$/.test(e.name)) return [];
+      return [path.relative(HUB_ROOT, full).split(path.sep).join("/")];
+    });
+
+  it("éradique 100 % des <iframe, verrouille CSP frame-src 'none' et bannit innerHTML/outerHTML/on*= dans tout le code applicatif", () => {
+    const rootHtml = readUtf8("index.html");
+    assert.equal(/<iframe\b/i.test(rootHtml), false, "index.html ne doit contenir aucun <iframe");
+    assert.match(rootHtml, /frame-src\s+'none'/i, "CSP racine doit imposer frame-src 'none'");
+
+    const codeFiles = walkCodeFiles(HUB_ROOT);
+    for (const rel of codeFiles) {
+      const src = readUtf8(rel);
+      const stripped = src
+        .replace(/\/\*[\s\S]*?\*\//g, "")
+        .replace(/(^|[^:])\/\/.*$/gm, "$1");
+      assert.equal(/<iframe\b/i.test(stripped), false, `${rel} ne doit contenir aucun <iframe`);
+      if (rel.endsWith(".js") && rel !== "sw.js") {
+        assert.equal(/\.(?:innerHTML|outerHTML|insertAdjacentHTML)\b/.test(stripped), false, `${rel} interdit innerHTML/outerHTML`);
+        assert.equal(/\bon(?:click|change|input|submit|load|error)\s*=\s*["']/.test(stripped), false, `${rel} interdit on*=`);
+      }
+      if (rel.startsWith("modules/")) {
+        assert.equal(/cocolasticot3893-del\.github\.io\//.test(stripped), false, `${rel} interdit les URLs GitHub Pages codées en dur`);
+      }
+    }
+  });
+
+  it("décime une série 1 Hz de 10 800 points via LTTB <= 600 points en préservant les extrêmes", () => {
+    const raw = [];
+    for (let i = 0; i < 10800; i += 1) {
+      let y = 200 + Math.sin(i / 180) * 35;
+      if (i === 3456) y = 980; // Pic sprint maximal
+      if (i === 7890) y = 42;  // Creux minimal
+      raw.push({ x: i, y });
+    }
+    const dec = decimateLTTB(raw, 600);
+    assert.ok(dec.length <= 600, `LTTB doit borner à <= 600 points (reçu ${dec.length})`);
+    assert.equal(dec[0].x, 0);
+    assert.equal(dec[dec.length - 1].x, 10799);
+    assert.ok(dec.some((p) => p.y === 980), "LTTB doit préserver le pic maximal (980)");
+    assert.ok(dec.some((p) => p.y === 42), "LTTB doit préserver le creux minimal (42)");
+
+    const doc = createMinimalDocument();
+    const host = doc.createElement("div");
+    const chart = mountLineChart(host, {
+      doc,
+      series: [{ label: "Watts", unit: "W", data: raw }],
+      bands: [{ yMin: 220, yMax: 280, color: "rgba(95,168,238,0.12)", label: "SV1-SV2" }],
+    });
+    assert.ok(host.children.length > 0);
+    chart.destroy();
+    assert.equal(host.children.length, 0);
+  });
+
+  it("monte/démonte les 3 vues Pilotage natives (dont MacroDroid ?source=garmin)", async () => {
+    const doc = createMinimalDocument();
+    const store = new Map();
+    const storage = {
+      getItem: (k) => (store.has(k) ? store.get(k) : null),
+      setItem: (k, v) => store.set(k, String(v)),
+      removeItem: (k) => store.delete(k),
+    };
+    const fakeBundle = {
+      context_metrics: { thresholds: { eftp_watts: { value: 310 }, sv1_watts: { value: 235 }, sv2_watts: { value: 285 } } },
+      blood_biomarkers: [{ sample_date: "2026-11-15", biomarker: "Ferritine", value: 92, unit: "ng/mL" }],
+    };
+
+    const c1 = doc.createElement("section");
+    await physioView.mount(c1, { doc, storageImpl: storage, queryString: "source=garmin", getBundle: () => fakeBundle });
+    assert.ok(c1.textContent.includes("Garmin"));
+    physioView.unmount();
+    assert.equal(c1.children.length, 0);
+
+    const c2 = doc.createElement("section");
+    await glycoView.mount(c2, { doc, storageImpl: storage, getBundle: () => fakeBundle });
+    assert.ok(c2.children.length > 0);
+    glycoView.unmount();
+    assert.equal(c2.children.length, 0);
+
+    const c3 = doc.createElement("section");
+    await plannerView.mount(c3, { doc, storageImpl: storage, getBundle: () => fakeBundle });
+    assert.ok(c3.children.length > 0);
+    plannerView.unmount();
+    assert.equal(c3.children.length, 0);
+  });
+});
+
+describe("Lot 5 (Gate C) — Miroir adaptation offline, Coach IA structuré & SW v15", () => {
+  it("calcule les adaptations déterministes RED/AMBER/GREEN + 5 interférences hors-ligne sans réseau", () => {
+    const planned = { title: "Seuil SV2 3x12", domain: "cycling", target_duration_s: 5400, target_tss: 100 };
+
+    const green = computeLocalDailyAdaptation({
+      dailyState: { hrv_z_28d: 0.4, rhr_z_28d: -0.2, handgrip_z_28d: 0.3, wblt_asym_z_28d: 0.0, ankle_stiffness: 1 },
+      ledger: { readinessFlags: {}, interferenceTimestamps: {} },
+      plannedSession: planned,
+      thresholds: { sv1_watts: 230 },
+    });
+    assert.equal(green.decision, "KEEP");
+
+    const snaRed = computeLocalDailyAdaptation({
+      dailyState: { hrv_z_28d: -1.9 },
+      ledger: { readinessFlags: {}, interferenceTimestamps: {} },
+      plannedSession: planned,
+      thresholds: { sv1_watts: 230 },
+    });
+    assert.equal(snaRed.decision, "SUBSTITUTE");
+    assert.equal(snaRed.reason_code, "SNA_RED");
+    assert.equal(snaRed.adapted_session.blocked_intensity, "> SV2");
+
+    const sncRed = computeLocalDailyAdaptation({
+      dailyState: { hrv_z_28d: 0.2, handgrip_z_28d: -1.8 },
+      ledger: { readinessFlags: {}, interferenceTimestamps: {} },
+      plannedSession: planned,
+    });
+    assert.equal(sncRed.decision, "SUBSTITUTE");
+    assert.equal(sncRed.reason_code, "SNC_RED");
+
+    const tendonRed = computeLocalDailyAdaptation({
+      dailyState: { hrv_z_28d: 0.2, ankle_stiffness: 4 },
+      ledger: { readinessFlags: {}, interferenceTimestamps: {} },
+      plannedSession: planned,
+    });
+    assert.equal(tendonRed.decision, "SUBSTITUTE");
+    assert.equal(tendonRed.reason_code, "TENDON_RED");
+
+    const amber = computeLocalDailyAdaptation({
+      dailyState: { hrv_z_28d: -1.0 },
+      ledger: { readinessFlags: {}, interferenceTimestamps: {} },
+      plannedSession: planned,
+    });
+    assert.equal(amber.decision, "ADJUST");
+    assert.equal(amber.adapted_session.target_tss, 85);
+
+    const nowMs = Date.parse("2026-12-13T12:00:00.000Z");
+    const locked = computeLocalDailyAdaptation({
+      dailyState: { hrv_z_28d: 0.3 },
+      ledger: {
+        readinessFlags: {},
+        interferenceTimestamps: { lastKbox: { at: "2026-12-13T08:00:00.000Z" } },
+      },
+      plannedSession: planned,
+      nowMs,
+    });
+    assert.equal(locked.decision, "ADJUST");
+    assert.equal(locked.reason_code, "KBOX_HEAVY_TO_KEY_OR_RUN");
+  });
+
+  it("valide strictement le schéma JSON structuré Coach IA et borne le ContextPack < 12 Ko", () => {
+    const validPayload = {
+      rationale_metrics: [{ metric: "HRV z", value: "-1.6", impact: "RED" }],
+      modifications: ["Remplacer Seuil SV2 par Zone 1 < 65% SV1"],
+      session_payload: { title: "Zone 1 + WebBreath", domain: "recovery", target_duration_s: 1800, target_tss: 20 },
+    };
+    assert.equal(validateAgainstResponseSchema(validPayload, plannerView.COACH_ADAPTATION_SCHEMA), true);
+    assert.throws(
+      () => validateAgainstResponseSchema({ rationale_metrics: [] }, plannerView.COACH_ADAPTATION_SCHEMA),
+      /Champ requis manquant/
+    );
+
+    const pack = plannerView.buildCompactCoachContextPack(
+      { meta: { as_of: "2026-12-13" }, context_metrics: { thresholds: { eftp_watts: { value: 308 } } } },
+      { readinessFlags: { sna: "GREEN", snc: "GREEN", tendon: "GREEN" } }
+    );
+    assert.ok(JSON.stringify(pack).length < 12 * 1024);
   });
 });

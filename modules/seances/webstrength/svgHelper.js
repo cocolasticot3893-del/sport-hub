@@ -316,7 +316,7 @@ export function sanitizeSvgMarkup(rawSvg) {
     if (typeof globalThis.XMLSerializer === "function") {
       return new globalThis.XMLSerializer().serializeToString(root);
     }
-    return root.outerHTML;
+    return sanitizeSvgNodeFallback(cleaned);
   }
 
   return sanitizeSvgNodeFallback(cleaned);

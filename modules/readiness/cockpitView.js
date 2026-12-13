@@ -12,6 +12,7 @@ import {
   getActiveInterferenceLocks,
   readEcosystemLedger,
 } from "../../shared/ecosystemLedger.js";
+import { computeLocalDailyAdaptation } from "../../shared/adaptationEngine.js";
 import {
   commitReadinessMeasurement,
   readLocalArray,
@@ -120,14 +121,14 @@ export async function mount(container, ctx = {}) {
   // 3. Verrous d'interférence actifs
   const locks = getActiveInterferenceLocks(Date.now(), storage);
   const lockItems = [];
-  if (locks && typeof locks === "object") {
-    for (const [key, lock] of Object.entries(locks)) {
-      if (lock && lock.active) {
+  if (Array.isArray(locks)) {
+    for (const lock of locks) {
+      if (lock && lock.rule) {
         lockItems.push(
           h(
             "span",
             { __doc: doc, className: "interference-chip" },
-            `⚠ Verrou ${key} (${Math.ceil(Number(lock.remainingHours || 0))} h restantes)`
+            `⚠ Verrou ${lock.rule} (${lock.remainingHours}h restantes)`
           )
         );
       }
@@ -347,9 +348,77 @@ export async function mount(container, ctx = {}) {
     quickGrid
   );
 
+  // 5. Carte « Séance du Jour Adaptée » (LIVE_PC / Snapshot ou miroir déterministe offline)
+  const adaptation =
+    bundle?.today_adaptation && typeof bundle.today_adaptation === "object"
+      ? bundle.today_adaptation
+      : computeLocalDailyAdaptation({
+          dailyState: bundle?.cockpit_today?.daily_28d?.at?.(-1) ?? null,
+          ledger,
+          thresholds: bundle?.context_metrics?.thresholds ?? null,
+          storageImpl: storage,
+        });
+  const adaptedSession = adaptation?.adapted_session || {};
+  const rationaleBadges = (Array.isArray(adaptation?.rationale_metrics) ? adaptation.rationale_metrics : [])
+    .slice(0, 6)
+    .map((m) => {
+      const zTxt = typeof m.z_score === "number" ? ` z=${m.z_score >= 0 ? "+" : ""}${m.z_score.toFixed(2)}` : "";
+      const vTxt = m.value != null && !zTxt ? ` ${m.value}` : "";
+      return h("span", { __doc: doc, className: "seance-badge tabular-nums" }, `${m.metric}${zTxt}${vTxt} (${m.impact || "INFO"})`);
+    });
+
+  const decisionBadgeClass =
+    adaptation?.decision === "SUBSTITUTE"
+      ? "seance-badge is-danger"
+      : adaptation?.decision === "ADJUST"
+      ? "seance-badge is-warn"
+      : "seance-badge";
+
+  const targetModuleId =
+    adaptedSession.module_id ||
+    (adaptedSession.domain === "strength"
+      ? "webstrength"
+      : adaptedSession.domain === "breath"
+      ? "webbreath"
+      : adaptedSession.domain === "recovery"
+      ? "webrecovery"
+      : "physio-telemetry");
+
+  const adaptedCard = h(
+    "article",
+    { __doc: doc, className: "section-card" },
+    h(
+      "div",
+      { __doc: doc, className: "section-head" },
+      h("h2", { __doc: doc, className: "section-title" }, "⚡ Séance du Jour Adaptée"),
+      h("span", { __doc: doc, className: decisionBadgeClass }, `${adaptation?.decision || "KEEP"} · ${adaptation?.reason_code || "OK"}`)
+    ),
+    h("strong", { __doc: doc }, adaptedSession.title || "Endurance SV1 / Maintien aérobie"),
+    adaptedSession.blocked_intensity
+      ? h("p", { __doc: doc, className: "native-meta-line" }, `⛔ Bloqué aujourd'hui : ${adaptedSession.blocked_intensity}`)
+      : null,
+    rationaleBadges.length > 0
+      ? h("div", { __doc: doc, className: "interference-bar" }, ...rationaleBadges)
+      : null,
+    h(
+      "div",
+      { __doc: doc, className: "native-actions" },
+      h(
+        "button",
+        {
+          __doc: doc,
+          type: "button",
+          className: "btn btn-primary",
+          onClick: () => ctx.openModuleById?.(targetModuleId),
+        },
+        "▶ Lancer"
+      )
+    )
+  );
+
   clearEl(container);
   container.appendChild(
-    h("div", { __doc: doc, className: "native-view-stack" }, summaryCard, checkinCard, shortcutsCard)
+    h("div", { __doc: doc, className: "native-view-stack" }, summaryCard, adaptedCard, checkinCard, shortcutsCard)
   );
 }
 

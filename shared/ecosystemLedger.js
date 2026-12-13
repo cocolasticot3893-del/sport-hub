@@ -10,7 +10,7 @@ export const ECOSYSTEM_LEDGER_SCHEMA_VERSION = 1;
 
 const VALID_FLAGS = new Set(["GREEN", "AMBER", "RED"]);
 
-const INTERFERENCE_WINDOWS_H = Object.freeze({
+export const INTERFERENCE_WINDOWS_H = Object.freeze({
   KBOX_TO_CWI: 6,
   KBOX_TO_KEY_OR_RUN: 30,
   ENV_TO_CWI: 4,
@@ -219,15 +219,22 @@ export function updateReadinessFlags(
 export function recordInterferenceEvent(type, meta = {}, storageImpl = null) {
   const keyMap = {
     kbox: "lastKbox",
+    kbox_eccentric: "lastKbox",
     KBOX_HEAVY: "lastKbox",
+    KBOX_ECCENTRIC: "lastKbox",
     keyRide: "lastKeyRide",
     KEY_RIDE: "lastKeyRide",
     cwi: "lastCwi",
+    CWI: "lastCwi",
     CWI_COLD: "lastCwi",
     rmt: "lastRmt",
+    rmt_heavy: "lastRmt",
+    RMT_HEAVY: "lastRmt",
     RMT_K5_MAX: "lastRmt",
     RMT_ISOCAPNIC: "lastRmt",
     env: "lastEnv",
+    core_heat: "lastEnv",
+    CORE_HEAT: "lastEnv",
     HEAT_OR_HYPOXIA: "lastEnv",
   };
   const targetKey = keyMap[String(type ?? "")];
@@ -263,10 +270,9 @@ export function updateQuinzaineState(quinzaineState = {}, storageImpl = null) {
   return writeLedger(ledger, storageImpl);
 }
 
-export function getActiveInterferenceLocks(nowMs = Date.now(), storageImpl = null) {
+export function evaluateInterferenceLocks(timestamps = {}, nowMs = Date.now()) {
   const safeNow = toFiniteOrNull(nowMs) ?? Date.now();
-  const ledger = readEcosystemLedger(storageImpl);
-  const ts = ledger.interferenceTimestamps;
+  const ts = timestamps && typeof timestamps === "object" ? timestamps : {};
   const locks = [];
 
   const hoursSince = (entry) => {
@@ -328,6 +334,11 @@ export function getActiveInterferenceLocks(nowMs = Date.now(), storageImpl = nul
   }
 
   return locks;
+}
+
+export function getActiveInterferenceLocks(nowMs = Date.now(), storageImpl = null) {
+  const ledger = readEcosystemLedger(storageImpl);
+  return evaluateInterferenceLocks(ledger.interferenceTimestamps, nowMs);
 }
 
 /**

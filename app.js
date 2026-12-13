@@ -17,6 +17,7 @@ import { migrateLegacyStorage } from "./shared/db.js";
 import { stripBom } from "./shared/dom.js";
 import { createDataClient, DATA_MODES } from "./shared/dataClient.js";
 import { createCoachDrawer } from "./shared/coachDrawer.js";
+import { getSessionPlayer } from "./shared/sessionPlayer.js";
 
 const FLAG_META = Object.freeze({
   sna: {
@@ -79,6 +80,7 @@ const state = {
   bridge: null,
   dataClient: null,
   coachDrawer: null,
+  sessionPlayer: null,
   activeNativeModule: null,
   nativeMountSeq: 0,
   dataMode: DATA_MODES.OFFLINE_CACHE,
@@ -108,8 +110,7 @@ function initDomRefs() {
     tabModulesHeading: document.getElementById("tabModulesHeading"),
     tabModulesMeta: document.getElementById("tabModulesMeta"),
     tabModulesGrid: document.getElementById("tabModulesGrid"),
-    moduleStage: document.getElementById("moduleStage"),
-    moduleFrame: document.getElementById("moduleFrame"),
+    sessionMiniBar: document.getElementById("sessionMiniBar"),
     bottomNavInner: document.getElementById("bottomNavInner"),
     settingsBackdrop: document.getElementById("settingsBackdrop"),
     vaultForm: document.getElementById("vaultForm"),
@@ -207,60 +208,34 @@ export function parseHashRoute(rawHash) {
   };
 }
 
-export function buildModuleFrameSrc(
-  entry,
-  queryString = "",
+export function isSafeNativeModuleSpecifier(
+  specifier,
   baseHref = typeof window !== "undefined" ? window.location.href : "https://sport-hub.local/"
 ) {
-  if (typeof entry !== "string") return null;
-  const trimmedEntry = entry.trim();
+  if (typeof specifier !== "string") return false;
+  const trimmed = specifier.trim();
   if (
-    !trimmedEntry ||
-    !trimmedEntry.startsWith("./") ||
-    trimmedEntry.startsWith("//") ||
-    trimmedEntry.includes("\\") ||
-    trimmedEntry.includes("..") ||
-    /[\u0000-\u001f\u007f]/.test(trimmedEntry)
+    !trimmed ||
+    !trimmed.startsWith("./") ||
+    trimmed.startsWith("//") ||
+    trimmed.includes("\\") ||
+    trimmed.includes("..") ||
+    /[\u0000-\u001f\u007f]/.test(trimmed)
   ) {
-    return null;
+    return false;
   }
-
-  let base;
-  let resolved;
   try {
-    base = new URL(baseHref);
-    resolved = new URL(trimmedEntry, base);
+    const base = new URL(baseHref);
+    const resolved = new URL(trimmed, base);
+    if (resolved.origin !== base.origin) return false;
+    if (resolved.protocol !== "http:" && resolved.protocol !== "https:") return false;
+    const baseDir = base.pathname.endsWith("/")
+      ? base.pathname
+      : base.pathname.slice(0, base.pathname.lastIndexOf("/") + 1);
+    return resolved.pathname.startsWith(baseDir);
   } catch {
-    return null;
+    return false;
   }
-
-  if (resolved.origin !== base.origin) {
-    return null;
-  }
-  if (resolved.protocol !== "http:" && resolved.protocol !== "https:") {
-    return null;
-  }
-
-  const baseDir = base.pathname.endsWith("/")
-    ? base.pathname
-    : base.pathname.slice(0, base.pathname.lastIndexOf("/") + 1);
-  if (!resolved.pathname.startsWith(baseDir)) {
-    return null;
-  }
-
-  const safeQuery = sanitizeHashQuery(queryString);
-  if (!safeQuery) {
-    return trimmedEntry;
-  }
-
-  const mergedParams = new URLSearchParams(resolved.search);
-  const incomingParams = new URLSearchParams(safeQuery);
-  for (const [k, v] of incomingParams.entries()) {
-    mergedParams.set(k, v);
-  }
-  const finalSearch = mergedParams.toString();
-  const baseEntryPath = trimmedEntry.split("?")[0];
-  return finalSearch ? `${baseEntryPath}?${finalSearch}` : baseEntryPath;
 }
 
 export function resolveHashRoute(
@@ -280,7 +255,7 @@ export function resolveHashRoute(
       valid: false,
       tabId: defaultTabId,
       module: null,
-      frameSrc: null,
+      nativeModule: null,
       queryString: "",
       canonicalHash: `#${defaultTabId}`,
     };
@@ -292,28 +267,26 @@ export function resolveHashRoute(
         m.id === parsed.moduleId &&
         m.tab === parsed.tabId &&
         m.enabled === true &&
-        typeof m.entry === "string" &&
-        m.entry.length > 0
+        m.kind === "native" &&
+        typeof m.nativeModule === "string" &&
+        m.nativeModule.length > 0
     );
-    if (mod) {
-      const frameSrc = buildModuleFrameSrc(mod.entry, parsed.queryString, baseHref);
-      if (frameSrc) {
-        const q = parsed.queryString ? `?${parsed.queryString}` : "";
-        return {
-          valid: true,
-          tabId: mod.tab,
-          module: mod,
-          frameSrc,
-          queryString: parsed.queryString,
-          canonicalHash: `#${mod.tab}/${mod.id}${q}`,
-        };
-      }
+    if (mod && isSafeNativeModuleSpecifier(mod.nativeModule, baseHref)) {
+      const q = parsed.queryString ? `?${parsed.queryString}` : "";
+      return {
+        valid: true,
+        tabId: mod.tab,
+        module: mod,
+        nativeModule: mod.nativeModule,
+        queryString: parsed.queryString,
+        canonicalHash: `#${mod.tab}/${mod.id}${q}`,
+      };
     }
     return {
       valid: false,
       tabId: parsed.tabId,
       module: null,
-      frameSrc: null,
+      nativeModule: null,
       queryString: "",
       canonicalHash: `#${parsed.tabId}`,
     };
@@ -323,7 +296,7 @@ export function resolveHashRoute(
     valid: true,
     tabId: parsed.tabId,
     module: null,
-    frameSrc: null,
+    nativeModule: null,
     queryString: "",
     canonicalHash: `#${parsed.tabId}`,
   };
@@ -342,10 +315,9 @@ export function createHashChangeHandler({
       getRegistry(),
       win?.location?.href
     );
-    if (route.module && route.frameSrc) {
+    if (route.module && route.nativeModule) {
       onModule(route.module, {
         queryString: route.queryString,
-        frameSrc: route.frameSrc,
       });
       return route;
     }
@@ -646,7 +618,7 @@ function renderTabModulesGrid() {
 
     const actionBtn = document.createElement("button");
     actionBtn.type = "button";
-    if (mod.enabled && mod.entry) {
+    if (mod.enabled && mod.nativeModule) {
       actionBtn.className = "btn btn-primary btn-sm";
       actionBtn.textContent = "Ouvrir le module";
       actionBtn.addEventListener("click", () => openModule(mod));
@@ -707,10 +679,13 @@ function unmountActiveNativeView() {
 function buildNativeViewContext() {
   return {
     dataClient: state.dataClient,
+    sessionPlayer: state.sessionPlayer,
+    queryString: state.activeQuery,
     getBundle: () => state.bootstrapBundle,
-    openModuleById: (modId) => {
+    getDataMode: () => state.dataMode,
+    openModuleById: (modId, query = "") => {
       const target = state.registry.modules.find((m) => m.id === modId && m.enabled);
-      if (target) openModule(target);
+      if (target) openModule(target, { queryString: query });
     },
     onReadinessUpdated: () => {
       state.bridge?.notifyLedgerUpdated({ updatedBy: "native" });
@@ -724,7 +699,6 @@ async function mountNativeView(moduleSpecifier, viewId) {
   unmountActiveNativeView();
   const seq = state.nativeMountSeq;
   els.dashboardView.hidden = true;
-  els.moduleStage.hidden = true;
   els.nativeViewHost.hidden = false;
   els.nativeViewHost.dataset.view = viewId;
 
@@ -739,7 +713,6 @@ async function mountNativeView(moduleSpecifier, viewId) {
 function openDashboard() {
   state.activeModuleId = null;
   state.activeQuery = "";
-  els.moduleStage.hidden = true;
   renderSubnavPills();
   updateHeaderForCurrentView();
   syncHash();
@@ -760,9 +733,13 @@ function openDashboard() {
   renderTabModulesGrid();
 }
 
-function openModule(mod, { queryString = "", frameSrc = null } = {}) {
+function openModule(mod, { queryString = "" } = {}) {
   const safeQuery = sanitizeHashQuery(queryString);
-  if (mod.kind === "native" && typeof mod.nativeModule === "string" && mod.nativeModule.startsWith("./")) {
+  if (
+    mod.kind === "native" &&
+    typeof mod.nativeModule === "string" &&
+    isSafeNativeModuleSpecifier(mod.nativeModule)
+  ) {
     state.activeTab = mod.tab;
     state.activeModuleId = mod.id;
     state.activeQuery = safeQuery;
@@ -775,26 +752,7 @@ function openModule(mod, { queryString = "", frameSrc = null } = {}) {
     });
     return;
   }
-
-  unmountActiveNativeView();
-  const targetSrc = frameSrc ?? buildModuleFrameSrc(mod.entry, safeQuery);
-  if (!targetSrc) {
-    selectTab(mod.tab);
-    return;
-  }
-  state.activeTab = mod.tab;
-  state.activeModuleId = mod.id;
-  state.activeQuery = safeQuery;
-  els.dashboardView.hidden = true;
-  els.moduleStage.hidden = false;
-  els.moduleFrame.title = mod.name;
-  if (els.moduleFrame.getAttribute("src") !== targetSrc) {
-    els.moduleFrame.setAttribute("src", targetSrc);
-  }
-  renderBottomNav();
-  renderSubnavPills();
-  updateHeaderForCurrentView();
-  syncHash();
+  selectTab(mod.tab);
 }
 
 function selectTab(tabId) {
@@ -1068,6 +1026,15 @@ async function bootstrap() {
 
   state.bridge = createHubBridge({ source: "shell" });
   state.dataClient = createDataClient({ bridge: state.bridge });
+  state.sessionPlayer = getSessionPlayer();
+  if (els.sessionMiniBar) {
+    state.sessionPlayer.mountMiniBar(els.sessionMiniBar, {
+      onOpenModule: (modId) => {
+        const target = state.registry.modules.find((m) => m.id === modId && m.enabled);
+        if (target) openModule(target);
+      },
+    });
+  }
   state.coachDrawer = createCoachDrawer({
     getContext: () => ({
       moduleId: state.activeModuleId,
