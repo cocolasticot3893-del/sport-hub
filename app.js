@@ -15,6 +15,7 @@ import { readEcosystemLedger } from "./shared/ecosystemLedger.js";
 import { createHubBridge, HUB_EVENTS } from "./shared/hubBridge.js";
 import { migrateLegacyStorage } from "./shared/db.js";
 import { stripBom } from "./shared/dom.js";
+import { createDataClient, DATA_MODES } from "./shared/dataClient.js";
 
 const FLAG_META = Object.freeze({
   sna: {
@@ -75,6 +76,10 @@ const state = {
   activeModuleId: null,
   activeQuery: "",
   bridge: null,
+  dataClient: null,
+  dataMode: DATA_MODES.OFFLINE_CACHE,
+  bootstrapBundle: null,
+  bootstrapFetchedAt: null,
 };
 
 const els = {};
@@ -86,6 +91,9 @@ function initDomRefs() {
     subtitle: document.getElementById("hubActiveSubtitle"),
     statusPill: document.getElementById("hubStatusPill"),
     statusText: document.getElementById("hubStatusText"),
+    btnDataSourcePill: document.getElementById("btnDataSourcePill"),
+    btnPushMobileSnapshot: document.getElementById("btnPushMobileSnapshot"),
+    lakehouseThresholdsBar: document.getElementById("lakehouseThresholdsBar"),
     subnavPills: document.getElementById("subnavPills"),
     dashboardView: document.getElementById("dashboardView"),
     readinessSummaryCard: document.getElementById("readinessSummaryCard"),
@@ -381,15 +389,83 @@ function formatIsoShort(iso) {
   })}`;
 }
 
+function formatZScore(z) {
+  if (typeof z !== "number" || !Number.isFinite(z)) return null;
+  const sign = z >= 0 ? "+" : "";
+  return `z=${sign}${z.toFixed(2)}`;
+}
+
+function updateDataSourcePill() {
+  if (!els.btnDataSourcePill) return;
+  const mode = state.dataMode || DATA_MODES.OFFLINE_CACHE;
+  els.btnDataSourcePill.dataset.mode = mode;
+  if (mode === DATA_MODES.LIVE_PC) {
+    els.btnDataSourcePill.textContent = "🟢 Lakehouse PC";
+  } else if (mode === DATA_MODES.DRIVE_SNAPSHOT) {
+    els.btnDataSourcePill.textContent = "🟡 Snapshot Mobile";
+  } else {
+    els.btnDataSourcePill.textContent = "⚪ Hors-ligne";
+  }
+  if (els.btnPushMobileSnapshot) {
+    const v = loadVault();
+    const canPush =
+      mode === DATA_MODES.LIVE_PC &&
+      Boolean(state.bootstrapBundle) &&
+      Boolean(v.DRIVE_WEBHOOK_URL) &&
+      Boolean(v.syncPassphrase);
+    els.btnPushMobileSnapshot.hidden = !canPush;
+  }
+}
+
+function renderLakehouseThresholdsBar() {
+  if (!els.lakehouseThresholdsBar) return;
+  const th = state.bootstrapBundle?.context_metrics?.thresholds;
+  if (!th || typeof th !== "object") {
+    els.lakehouseThresholdsBar.hidden = true;
+    els.lakehouseThresholdsBar.replaceChildren();
+    return;
+  }
+  const chips = [
+    ["eFTP", th.eftp_watts],
+    ["FTP", th.ftp_watts],
+    ["SV1", th.sv1_watts],
+    ["SV2", th.sv2_watts],
+    ["CP", th.cp_watts],
+  ]
+    .filter(([, obj]) => obj && typeof obj.value === "number" && Number.isFinite(obj.value))
+    .map(([label, obj]) => {
+      const chip = document.createElement("span");
+      chip.className = "threshold-chip";
+      const unit = obj.unit ? ` ${obj.unit}` : "";
+      chip.textContent = `${label} ${Math.round(obj.value)}${unit}`;
+      return chip;
+    });
+
+  if (chips.length === 0) {
+    els.lakehouseThresholdsBar.hidden = true;
+    els.lakehouseThresholdsBar.replaceChildren();
+    return;
+  }
+  els.lakehouseThresholdsBar.replaceChildren(...chips);
+  els.lakehouseThresholdsBar.hidden = false;
+}
+
 function renderReadinessSummary() {
   const ledger = readEcosystemLedger();
   const flags = ledger.readinessFlags;
-  els.ledgerUpdatedAt.textContent = formatIsoShort(flags.updatedAt);
+  const cockpitAxes = state.bootstrapBundle?.cockpit_today?.axes ?? null;
+  const updatedIso = state.bootstrapFetchedAt || flags.updatedAt;
+  els.ledgerUpdatedAt.textContent = formatIsoShort(updatedIso);
   els.readinessFlagsGrid.replaceChildren();
 
   for (const axis of ["sna", "snc", "tendon"]) {
     const meta = FLAG_META[axis];
-    const flagVal = flags[axis];
+    const lakeAxis = cockpitAxes?.[axis] ?? null;
+    const lakeFlag =
+      lakeAxis && ["GREEN", "AMBER", "RED"].includes(lakeAxis.status)
+        ? lakeAxis.status
+        : null;
+    const flagVal = flags[axis] || lakeFlag;
 
     const card = document.createElement("div");
     card.className = "flag-card";
@@ -409,10 +485,63 @@ function renderReadinessSummary() {
 
     const hint = document.createElement("span");
     hint.className = "flag-hint";
-    hint.textContent = meta.hint;
+    const zParts = [];
+    if (axis === "sna" && lakeAxis) {
+      const hz = formatZScore(lakeAxis.hrv_z_28d);
+      if (hz) zParts.push(`HRV ${hz}`);
+    } else if (axis === "snc" && lakeAxis) {
+      const hgz = formatZScore(lakeAxis.handgrip_z_28d);
+      const pvtz = formatZScore(lakeAxis.pvt_z_28d);
+      if (hgz) zParts.push(`Handgrip ${hgz}`);
+      if (pvtz) zParts.push(`PVT ${pvtz}`);
+    } else if (axis === "tendon" && lakeAxis) {
+      const wz = formatZScore(lakeAxis.wblt_asym_z_28d);
+      if (wz) zParts.push(`WBLT asym ${wz}`);
+    }
+    hint.textContent = zParts.length > 0 ? zParts.join(" · ") : meta.hint;
 
     card.append(lbl, badge, hint);
     els.readinessFlagsGrid.appendChild(card);
+  }
+  renderLakehouseThresholdsBar();
+}
+
+async function runDualModeSync() {
+  if (!state.dataClient) return;
+  if (els.btnDataSourcePill) els.btnDataSourcePill.disabled = true;
+  try {
+    const res = await state.dataClient.syncDataSource();
+    state.dataMode = res.mode;
+    state.bootstrapBundle = res.bundle;
+    state.bootstrapFetchedAt = res.fetchedAt;
+    updateDataSourcePill();
+    renderReadinessSummary();
+  } catch {
+    state.dataMode = DATA_MODES.OFFLINE_CACHE;
+    updateDataSourcePill();
+  } finally {
+    if (els.btnDataSourcePill) els.btnDataSourcePill.disabled = false;
+  }
+}
+
+async function handlePushMobileSnapshot() {
+  if (!state.dataClient || !els.btnPushMobileSnapshot) return;
+  els.btnPushMobileSnapshot.disabled = true;
+  const prevText = els.btnPushMobileSnapshot.textContent;
+  els.btnPushMobileSnapshot.textContent = "⏳ Chiffrement…";
+  try {
+    await state.dataClient.pushEncryptedMobileSnapshot(state.bootstrapBundle);
+    els.btnPushMobileSnapshot.textContent = "✓ Snapshot chiffré";
+    setTimeout(() => {
+      if (els.btnPushMobileSnapshot) els.btnPushMobileSnapshot.textContent = prevText;
+    }, 2500);
+  } catch {
+    els.btnPushMobileSnapshot.textContent = "⚠ Échec Push";
+    setTimeout(() => {
+      if (els.btnPushMobileSnapshot) els.btnPushMobileSnapshot.textContent = prevText;
+    }, 2500);
+  } finally {
+    els.btnPushMobileSnapshot.disabled = false;
   }
 }
 
@@ -745,6 +874,7 @@ function handleVaultSubmit(event) {
 
   state.bridge?.notifyVaultUpdated({ updatedBy: "shell" });
   updateStatusPill();
+  runDualModeSync().catch(() => {});
   delete els.vaultFeedback.dataset.tone;
   els.vaultFeedback.textContent = "Coffre-fort enregistré et synchronisé.";
 }
@@ -810,6 +940,12 @@ const applyInitialHash = createHashChangeHandler({
 
 function bindEvents() {
   els.btnOpenSettings.addEventListener("click", openSettingsModal);
+  els.btnDataSourcePill?.addEventListener("click", () => {
+    runDualModeSync().catch(() => {});
+  });
+  els.btnPushMobileSnapshot?.addEventListener("click", () => {
+    handlePushMobileSnapshot().catch(() => {});
+  });
   els.btnCloseSettings.addEventListener("click", closeSettingsModal);
   els.btnCancelSettings.addEventListener("click", closeSettingsModal);
   els.btnRefreshModels?.addEventListener("click", () => {
@@ -844,11 +980,13 @@ async function bootstrap() {
   migrateLegacyStorage().catch(() => {});
 
   state.bridge = createHubBridge({ source: "shell" });
+  state.dataClient = createDataClient({ bridge: state.bridge });
   state.bridge.subscribe((msg) => {
-    if (msg.type === HUB_EVENTS.LEDGER_UPDATED) {
+    if (msg.type === HUB_EVENTS.LEDGER_UPDATED || msg.type === HUB_EVENTS.SNAPSHOT_UPDATED) {
       renderReadinessSummary();
     } else if (msg.type === HUB_EVENTS.VAULT_UPDATED) {
       updateStatusPill();
+      updateDataSourcePill();
     }
   });
 
@@ -859,8 +997,10 @@ async function bootstrap() {
   state.registry = await resp.json();
 
   updateStatusPill();
+  updateDataSourcePill();
   renderBottomNav();
   applyInitialHash();
+  runDualModeSync().catch(() => {});
 }
 
 if (typeof document !== "undefined" && typeof window !== "undefined") {

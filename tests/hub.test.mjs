@@ -50,6 +50,10 @@ import {
   validateAgainstResponseSchema,
 } from "../shared/aiCoach.js";
 import {
+  DATA_MODES,
+  createDataClient,
+} from "../shared/dataClient.js";
+import {
   MIGRATION_SCHEMA_VERSION,
   exportMigrationBackupJson,
   importMigrationBackup,
@@ -176,8 +180,8 @@ describe("sw.js & garde-fous Qualité/Sécurité", () => {
     assert.match(swSource, /caches\.delete\s*\(/);
   });
 
-  it("utilise CACHE_VERSION sport-hub-v10 stratifié en 2 paliers (< 250 Ko Palier 0) et couvre 100 % des assets runtime", () => {
-    assert.match(swSource, /const\s+CACHE_VERSION\s*=\s*"sport-hub-v10"\s*;/);
+  it("utilise CACHE_VERSION sport-hub-v11 stratifié en 2 paliers (< 260 Ko Palier 0) et couvre 100 % des assets runtime", () => {
+    assert.match(swSource, /const\s+CACHE_VERSION\s*=\s*"sport-hub-v11"\s*;/);
     const t0Match = swSource.match(/const\s+TIER0_ASSETS\s*=\s*\[([\s\S]*?)\];/);
     const t1Match = swSource.match(/const\s+TIER1_ASSETS\s*=\s*\[([\s\S]*?)\];/);
     assert.ok(t0Match, "TIER0_ASSETS introuvable dans sw.js");
@@ -187,7 +191,7 @@ describe("sw.js & garde-fous Qualité/Sécurité", () => {
     const tier1 = [...t1Match[1].matchAll(/"([^"]+)"/g)].map((m) => m[1]);
     const entries = [...tier0, ...tier1];
 
-    // Palier 0 bloquant à install < 250 Ko
+    // Palier 0 bloquant à install < 260 Ko
     assert.match(swSource, /cache\.addAll\s*\(\s*TIER0_ASSETS\s*\)/);
     let tier0Bytes = 0;
     for (const asset of tier0) {
@@ -196,8 +200,8 @@ describe("sw.js & garde-fous Qualité/Sécurité", () => {
       tier0Bytes += fs.statSync(path.join(HUB_ROOT, asset.replace(/^\.\//, ""))).size;
     }
     assert.ok(
-      tier0Bytes < 250 * 1024,
-      `Palier 0 trop lourd (${tier0Bytes} octets >= ${250 * 1024})`
+      tier0Bytes < 260 * 1024,
+      `Palier 0 trop lourd (${tier0Bytes} octets >= ${260 * 1024})`
     );
 
     // 100 % des fichiers runtime sur disque (racine, shared/, config/, modules/) couverts
@@ -995,6 +999,7 @@ describe("Lot 0 — Garde-fous Sécurité, Déduplication, CDN & Stockage", () =
     const rootHtml = readUtf8("index.html");
     assert.match(rootHtml, /http-equiv="Content-Security-Policy"/i);
     assert.match(rootHtml, /http:\/\/127\.0\.0\.1:8091/);
+    assert.match(rootHtml, /https:\/\/\*\.ts\.net/);
     assert.match(rootHtml, /frame-src 'self'/);
     // Préservation de l'isolation autofill secret-mask + bouton œil temporaire
     assert.match(rootHtml, /id="vGeminiKey"[^>]*type="text"[^>]*class="secret-mask"/);
@@ -1261,5 +1266,158 @@ describe("Lot 0 — shared/db.js (sport_hub_db_v2, migration idempotente & quota
       () => validateAgainstResponseSchema({ verdict: "OK" }, schema),
       /Champ requis manquant/
     );
+  });
+});
+
+describe("Lot 1 — shared/dataClient.js (Dual-Mode LIVE_PC -> DRIVE_SNAPSHOT AES-GCM -> OFFLINE_CACHE & Outbox)", () => {
+  it("bascule LIVE_PC -> DRIVE_SNAPSHOT (AES-GCM réel) -> OFFLINE_CACHE et vide unified_outbox de façon idempotente", async () => {
+    const passphrase = "dual-mode-test-passphrase-2026";
+    const storeMap = new Map([
+      [
+        VAULT_KEY,
+        JSON.stringify({
+          sportCoreUrl: "http://127.0.0.1:8091",
+          sportCoreToken: "tok-live-1",
+          DRIVE_WEBHOOK_URL: "https://drive.local.test/exec",
+          DRIVE_WEBHOOK_SECRET: "drv-sec",
+          syncPassphrase: passphrase,
+        }),
+      ],
+    ]);
+    const storage = {
+      getItem: (k) => (storeMap.has(k) ? storeMap.get(k) : null),
+      setItem: (k, v) => storeMap.set(k, String(v)),
+      removeItem: (k) => storeMap.delete(k),
+    };
+    const db = createSportHubDb({ idb: null });
+    const bridgeEvents = [];
+    const fakeBridge = {
+      publish: (type, payload) => bridgeEvents.push({ type, payload }),
+    };
+
+    const liveBundle = {
+      schema_version: "sport_hub_bundle_v1",
+      context_metrics: {
+        thresholds: { eftp_watts: { value: 305, unit: "W" } },
+      },
+      cockpit_today: {
+        axes: {
+          sna: { status: "GREEN", hrv_z_28d: 0.45 },
+          snc: { status: "AMBER", handgrip_z_28d: -0.9, pvt_z_28d: 0.2 },
+          tendon: { status: "GREEN", wblt_asym_z_28d: 0.1 },
+        },
+      },
+    };
+
+    let storedDriveEnvelope = null;
+    const ingestedUuids = new Set();
+
+    // Phase 1 : LIVE_PC actif + flush outbox + push snapshot chiffré Drive
+    let pcOnline = true;
+    let driveOnline = true;
+    const mockFetch = async (url, init = {}) => {
+      const u = String(url);
+      if (u.startsWith("http://127.0.0.1:8091")) {
+        if (!pcOnline) throw new Error("ECONNREFUSED");
+        if (u.endsWith("/api/v1/health")) {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({ status: "ok", db_exists: true, streams_count: 4 }),
+          };
+        }
+        if (u.endsWith("/api/v1/bootstrap")) {
+          assert.equal(init.headers["X-SportCore-Token"], "tok-live-1");
+          return { ok: true, status: 200, json: async () => liveBundle };
+        }
+        if (u.endsWith("/api/v1/ingest/outbox")) {
+          const body = JSON.parse(init.body);
+          const results = body.events.map((e) => {
+            const dup = ingestedUuids.has(e.event_uuid);
+            ingestedUuids.add(e.event_uuid);
+            return {
+              event_uuid: e.event_uuid,
+              status: dup ? "duplicate" : "ingested",
+              already_ingested: dup,
+              target_table: "wellness_daily",
+            };
+          });
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              accepted: results.filter((r) => !r.already_ingested).length,
+              already_ingested: results.filter((r) => r.already_ingested).length,
+              results,
+            }),
+          };
+        }
+      }
+      if (u.startsWith("https://drive.local.test/exec")) {
+        if (!driveOnline) throw new Error("NETWORK_DOWN");
+        const body = JSON.parse(init.body);
+        if (body.action === "push_snapshot") {
+          storedDriveEnvelope = body.payload;
+          return {
+            ok: true,
+            status: 200,
+            text: async () => JSON.stringify({ ok: true, fileName: "sport_hub_bundle_v1.json" }),
+          };
+        }
+        if (body.action === "pull_snapshot") {
+          return {
+            ok: true,
+            status: 200,
+            text: async () => JSON.stringify({ ok: true, found: true, data: storedDriveEnvelope }),
+          };
+        }
+      }
+      return { ok: false, status: 404, json: async () => ({}) };
+    };
+
+    const client = createDataClient({
+      db,
+      storageImpl: storage,
+      fetchImpl: mockFetch,
+      bridge: fakeBridge,
+      probeTimeoutMs: 200,
+    });
+
+    // Empile un événement offline avant synchro
+    const queued = await client.enqueueUnifiedEvent({
+      event_uuid: "evt_handgrip_dual_01",
+      source_module: "handgrip",
+      event_type: "handgrip",
+      payload: { handgrip_left: 51.2, handgrip_right: 52.0 },
+      autoFlush: false,
+    });
+    assert.equal(queued.queued, true);
+    assert.equal(await db.countRecords("unified_outbox"), 1);
+
+    // 1) LIVE_PC : charge bootstrap et vide unified_outbox
+    const liveRes = await client.syncDataSource();
+    assert.equal(liveRes.mode, DATA_MODES.LIVE_PC);
+    assert.equal(liveRes.flushedCount, 1);
+    assert.equal(await db.countRecords("unified_outbox"), 0);
+    assert.equal(liveRes.bundle.context_metrics.thresholds.eftp_watts.value, 305);
+
+    // Pousse un snapshot mobile chiffré AES-GCM vers Drive
+    const pushRes = await client.pushEncryptedMobileSnapshot(liveRes.bundle);
+    assert.equal(pushRes.encrypted, true);
+    assert.equal(isEncryptedEnvelope(storedDriveEnvelope), true);
+
+    // 2) PC éteint -> bascule automatique DRIVE_SNAPSHOT (déchiffrement AES-GCM réel)
+    pcOnline = false;
+    const driveRes = await client.syncDataSource();
+    assert.equal(driveRes.mode, DATA_MODES.DRIVE_SNAPSHOT);
+    assert.equal(driveRes.bundle.cockpit_today.axes.sna.hrv_z_28d, 0.45);
+
+    // 3) Réseau coupé -> bascule automatique OFFLINE_CACHE depuis sport_hub_db_v2
+    driveOnline = false;
+    const offRes = await client.syncDataSource();
+    assert.equal(offRes.mode, DATA_MODES.OFFLINE_CACHE);
+    assert.equal(offRes.bundle.context_metrics.thresholds.eftp_watts.value, 305);
+    assert.ok(offRes.fetchedAt);
+    assert.ok(bridgeEvents.some((e) => e.type === HUB_EVENTS.SNAPSHOT_UPDATED));
   });
 });

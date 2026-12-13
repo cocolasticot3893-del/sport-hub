@@ -6,7 +6,7 @@
  * - Préserve `skipWaiting()`, `clients.claim()`, `caches.delete()` et 100 % de chemins relatifs `./...`.
  */
 
-const CACHE_VERSION = "sport-hub-v10";
+const CACHE_VERSION = "sport-hub-v11";
 
 const TIER0_ASSETS = [
   "./",
@@ -18,12 +18,12 @@ const TIER0_ASSETS = [
   "./config/modules.registry.json",
   "./shared/aiCoach.js",
   "./shared/cryptoSync.js",
+  "./shared/dataClient.js",
   "./shared/db.js",
   "./shared/dom.js",
   "./shared/driveSync.js",
   "./shared/ecosystemLedger.js",
   "./shared/errorGuard.js",
-  "./shared/gemini-help-widget.js",
   "./shared/hubBridge.js",
   "./shared/migration.js",
   "./shared/outbox.js",
@@ -31,6 +31,7 @@ const TIER0_ASSETS = [
 ];
 
 const TIER1_ASSETS = [
+  "./shared/gemini-help-widget.js",
   "./modules/pilotage/glycolab30/icon.svg",
   "./modules/pilotage/glycolab30/index.html",
   "./modules/pilotage/glycolab30/js/api-clients.js",
