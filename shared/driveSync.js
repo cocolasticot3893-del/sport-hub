@@ -381,8 +381,15 @@ async function postDriveWebhook({
   }
 
   if (!response.ok) {
+    let snippet = "";
+    try {
+      const errText = (await response.text()).replace(/\s+/g, " ").trim().slice(0, 140);
+      if (errText && !errText.startsWith("<")) snippet = ` — ${errText}`;
+    } catch {
+      // Ignorer erreur de lecture corps
+    }
     throw new Error(
-      `Erreur HTTP du webhook Google Drive (${response.status}${response.statusText ? ` ${response.statusText}` : ""}).`
+      `Erreur HTTP du webhook Google Drive (${response.status}${response.statusText ? ` ${response.statusText}` : ""})${snippet}.`
     );
   }
 
@@ -392,13 +399,17 @@ async function postDriveWebhook({
     rawData = JSON.parse(rawText);
   } catch {
     throw new Error(
-      "Réponse non-JSON reçue du webhook Google Drive (vérifiez le déploiement et les accès Apps Script)."
+      `Réponse non-JSON (HTTP ${response.status}) reçue du webhook Google Drive (vérifiez le déploiement et les accès Apps Script).`
     );
   }
 
   const data = sanitizeJsonValue(rawData);
   if (!data || typeof data !== "object" || Array.isArray(data) || data.ok !== true) {
-    throw new Error(data?.error || "Réponse négative du webhook Google Drive");
+    const errReason =
+      typeof data?.error === "string" && data.error.trim()
+        ? data.error.trim()
+        : "réponse négative";
+    throw new Error(`Erreur Apps Script Google Drive : ${errReason}`);
   }
 
   return /** @type {Record<string, unknown>} */ (data);

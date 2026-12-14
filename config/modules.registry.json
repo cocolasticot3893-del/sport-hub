@@ -16,7 +16,7 @@
       "kind": "native",
       "nativeModule": "./modules/readiness/cmj/view.js",
       "enabled": true,
-      "wave": "Lot 2",
+      "domain": "Neuromusculaire",
       "description": "Contre-mouvement vertical — hauteur de saut, temps de vol et suivi neuromusculaire."
     },
     {
@@ -29,7 +29,7 @@
       "kind": "native",
       "nativeModule": "./modules/readiness/handgrip/view.js",
       "enabled": true,
-      "wave": "Lot 2",
+      "domain": "Force",
       "description": "Force de préhension bilatérale G/D et dérive SNC."
     },
     {
@@ -42,7 +42,7 @@
       "kind": "native",
       "nativeModule": "./modules/readiness/neuro-readiness/view.js",
       "enabled": true,
-      "wave": "Lot 2",
+      "domain": "Vigilance",
       "description": "Tests PVT-B & Stroop (90 s) avec Z-score de vigilance SNC."
     },
     {
@@ -55,7 +55,7 @@
       "kind": "native",
       "nativeModule": "./modules/readiness/wblt-ankle/view.js",
       "enabled": true,
-      "wave": "Lot 2",
+      "domain": "Mobilité",
       "description": "Dorsiflexion WBLT G/D, asymétrie et raideur matinale du tendon d'Achille."
     },
     {
@@ -67,7 +67,7 @@
       "kind": "native",
       "nativeModule": "./modules/seances/webstrength/view.js",
       "enabled": true,
-      "wave": "Lot 3",
+      "domain": "Force",
       "description": "Force lourde, flywheel kBox, suivi de charge et synchronisation Intervals.icu."
     },
     {
@@ -79,7 +79,7 @@
       "kind": "native",
       "nativeModule": "./modules/seances/webbreath/view.js",
       "enabled": true,
-      "wave": "Lot 3",
+      "domain": "Respiration",
       "description": "Entraînement respiratoire RMT / K5 et protocoles ventilatoires."
     },
     {
@@ -91,7 +91,7 @@
       "kind": "native",
       "nativeModule": "./modules/seances/webrecovery/view.js",
       "enabled": true,
-      "wave": "Lot 3",
+      "domain": "Récupération",
       "description": "Récupération autonome, CWI, KAATSU et gestion des verrous d'interférence."
     },
     {
@@ -103,7 +103,7 @@
       "kind": "native",
       "nativeModule": "./modules/seances/webmental/view.js",
       "enabled": true,
-      "wave": "Lot 3",
+      "domain": "Mental",
       "description": "Préparation mentale, routines attentionnelles et régulation émotionnelle."
     },
     {
@@ -115,7 +115,7 @@
       "kind": "native",
       "nativeModule": "./modules/seances/tabatapro/view.js",
       "enabled": true,
-      "wave": "Lot 3",
+      "domain": "Timer",
       "description": "Chronomètre fractionné haute précision avec signaux sonores."
     },
     {
@@ -127,7 +127,7 @@
       "kind": "native",
       "nativeModule": "./modules/seances/reset-t6t7/view.js",
       "enabled": true,
-      "wave": "Lot 3",
+      "domain": "Mobilité",
       "description": "Protocole de mobilité thoracique T6-T7 et décompression rachidienne."
     },
     {
@@ -139,7 +139,7 @@
       "kind": "native",
       "nativeModule": "./modules/pilotage/physio-telemetry/view.js",
       "enabled": true,
-      "wave": "Lot 4",
+      "domain": "Télémétrie",
       "description": "Analyse 1 Hz TymeWear (ECG), SV1/SV2, DFA a1, Debrief MacroDroid & PedalLab."
     },
     {
@@ -151,7 +151,7 @@
       "kind": "native",
       "nativeModule": "./modules/pilotage/webplanner/view.js",
       "enabled": true,
-      "wave": "Lot 4",
+      "domain": "Planification",
       "description": "Architecture de quinzaine, priorités, programmes et orchestration multi-modules."
     },
     {
@@ -163,7 +163,7 @@
       "kind": "native",
       "nativeModule": "./modules/pilotage/glycolab30/view.js",
       "enabled": true,
-      "wave": "Lot 4",
+      "domain": "Métabolisme",
       "description": "Pilotage CGM (FreeStyle Libre 2), tolérance GI et bilans sanguins longitudinaux."
     }
   ]

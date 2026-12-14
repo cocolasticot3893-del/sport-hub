@@ -65,12 +65,21 @@
           type="button"
           class="btn btn-sm"
           aria-haspopup="dialog"
+          aria-label="Ouvrir le tiroir Coach Gemini et Aide"
           title="Ouvrir le tiroir Coach Gemini & Aide contextuelle"
         >
-          ✨ Coach / ?
+          <span aria-hidden="true">✨</span><span class="btn-label-desktop"> Coach / ?</span>
         </button>
-        <button id="btnOpenSettings" type="button" class="btn btn-sm" aria-haspopup="dialog">
-          ⚙ Paramètres
+        <button
+          id="btnOpenSettings"
+          type="button"
+          class="btn btn-sm btn-settings"
+          aria-haspopup="dialog"
+          aria-label="Ouvrir les Paramètres du coffre-fort"
+          title="Paramètres & Coffre-fort"
+        >
+          <span aria-hidden="true">⚙</span><span class="btn-label-desktop"> Paramètres</span>
+          <span id="settingsVaultDot" class="settings-vault-dot" data-state="warn" aria-hidden="true"></span>
         </button>
       </div>
     </div>

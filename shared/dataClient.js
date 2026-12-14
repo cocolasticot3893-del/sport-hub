@@ -293,8 +293,10 @@ export function createDataClient({
       webhookUrl: driveUrl,
       secret: String(vault.DRIVE_WEBHOOK_SECRET ?? "").trim(),
       snapshotKey: DRIVE_BUNDLE_SNAPSHOT_KEY,
+      filename: `${DRIVE_BUNDLE_SNAPSHOT_KEY}.json`,
       payload: envelope,
       app: "sport-hub",
+      timeoutMs: 30000,
       fetchImpl,
       requireAppsScript: false,
     });
@@ -365,7 +367,16 @@ export function createDataClient({
       throw new Error("Une synchronisation Lakehouse est déjà en cours.");
     }
     if (!resp.ok) {
-      throw new Error(`Échec synchronisation Lakehouse (HTTP ${resp.status}).`);
+      let detail = "";
+      try {
+        const errJson = await resp.json();
+        if (errJson && typeof errJson.detail === "string" && errJson.detail.trim()) {
+          detail = ` — ${errJson.detail.trim()}`;
+        }
+      } catch {
+        // Ignorer si corps non-JSON
+      }
+      throw new Error(`Échec synchronisation Lakehouse (HTTP ${resp.status})${detail}.`);
     }
     const data = await resp.json();
     let fetchedAt = data?.synced_at || new Date().toISOString();
@@ -374,6 +385,8 @@ export function createDataClient({
     }
     return {
       ok: Boolean(data?.ok),
+      partial: Boolean(data?.partial),
+      warnings: Array.isArray(data?.warnings) ? data.warnings : [],
       syncedAt: fetchedAt,
       summary: data?.summary || {},
       bundle: data?.bootstrap || null,

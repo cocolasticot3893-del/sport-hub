@@ -13,6 +13,7 @@ import {
   readEcosystemLedger,
 } from "../../shared/ecosystemLedger.js";
 import { computeLocalDailyAdaptation } from "../../shared/adaptationEngine.js";
+import { HUB_EVENTS } from "../../shared/hubBridge.js";
 import {
   commitReadinessMeasurement,
   readLocalArray,
@@ -34,38 +35,78 @@ const FLAG_LABELS = Object.freeze({
 
 /** @type {HTMLElement | null} */
 let activeContainer = null;
+/** @type {(() => void) | null} */
+let unsubscribeBridge = null;
 
 function formatZ(z) {
   if (typeof z !== "number" || !Number.isFinite(z)) return null;
   return `z=${z >= 0 ? "+" : ""}${z.toFixed(2)}`;
 }
 
+function formatNum(val, decimals = 0) {
+  if (typeof val !== "number" || !Number.isFinite(val)) return null;
+  return decimals > 0 ? val.toFixed(decimals) : String(Math.round(val));
+}
+
 function buildAxisHint(axis, lakeAxis) {
   if (!lakeAxis) return FLAG_META[axis].fallbackHint;
   const parts = [];
   if (axis === "sna") {
+    const hrv = formatNum(lakeAxis.hrv_latest, 0);
     const hz = formatZ(lakeAxis.hrv_z_28d);
+    if (hrv && hz) parts.push(`HRV ${hrv} ms (${hz})`);
+    else if (hrv) parts.push(`HRV ${hrv} ms`);
+    else if (hz) parts.push(`HRV ${hz}`);
+
+    const rhr = formatNum(lakeAxis.resting_hr_latest, 0);
     const rz = formatZ(lakeAxis.rhr_z_28d);
-    if (hz) parts.push(`HRV ${hz}`);
-    if (rz) parts.push(`RHR ${rz}`);
+    if (rhr && rz) parts.push(`RHR ${rhr} bpm (${rz})`);
+    else if (rhr) parts.push(`RHR ${rhr} bpm`);
+    else if (rz) parts.push(`RHR ${rz}`);
   } else if (axis === "snc") {
+    const hg = formatNum(lakeAxis.handgrip_mean_latest, 1);
     const hgz = formatZ(lakeAxis.handgrip_z_28d);
+    if (hg && hgz) parts.push(`Handgrip ${hg} kg (${hgz})`);
+    else if (hg) parts.push(`Handgrip ${hg} kg`);
+    else if (hgz) parts.push(`Handgrip ${hgz}`);
+
+    const pvt = formatNum(lakeAxis.pvt_median_latest, 0);
     const pvtz = formatZ(lakeAxis.pvt_z_28d);
-    if (hgz) parts.push(`Handgrip ${hgz}`);
-    if (pvtz) parts.push(`PVT ${pvtz}`);
+    if (pvt && pvtz) parts.push(`PVT ${pvt} ms (${pvtz})`);
+    else if (pvt) parts.push(`PVT ${pvt} ms`);
+    else if (pvtz) parts.push(`PVT ${pvtz}`);
   } else if (axis === "tendon") {
+    const asym = formatNum(lakeAxis.wblt_asym_latest, 1);
     const wz = formatZ(lakeAxis.wblt_asym_z_28d);
-    if (wz) parts.push(`WBLT asym ${wz}`);
+    if (asym && wz) parts.push(`WBLT asym ${asym} cm (${wz})`);
+    else if (asym) parts.push(`WBLT asym ${asym} cm`);
+    else if (wz) parts.push(`WBLT asym ${wz}`);
     if (lakeAxis.ankle_stiffness_latest != null) {
       parts.push(`Raideur ${lakeAxis.ankle_stiffness_latest}/5`);
     }
   }
+  if (parts.length > 0 && lakeAxis.measured_date) {
+    parts.push(lakeAxis.is_today ? "aujourd'hui" : String(lakeAxis.measured_date));
+  }
   return parts.length > 0 ? parts.join(" · ") : FLAG_META[axis].fallbackHint;
 }
 
-export async function mount(container, ctx = {}) {
-  unmount();
-  activeContainer = container;
+function buildModeLabel(ctx, bundle) {
+  const mode = typeof ctx.getDataMode === "function" ? ctx.getDataMode() : null;
+  const asOf = bundle?.meta?.as_of || bundle?.cockpit_today?.as_of || null;
+  if (mode === "LIVE_PC") {
+    return asOf ? `🟢 Lakehouse PC · MAJ ${asOf}` : "🟢 Lakehouse PC";
+  }
+  if (mode === "DRIVE_SNAPSHOT") {
+    return asOf ? `🟡 Snapshot Mobile · MAJ ${asOf}` : "🟡 Snapshot Mobile";
+  }
+  if (asOf) {
+    return `Lakehouse · ${asOf}`;
+  }
+  return "Mode local";
+}
+
+function renderCockpitInto(container, ctx) {
   const doc = ctx.doc ?? undefined;
   const storage = ctx.storageImpl ?? null;
   const bundle = typeof ctx.getBundle === "function" ? ctx.getBundle() : null;
@@ -89,7 +130,7 @@ export async function mount(container, ctx = {}) {
         "div",
         { __doc: doc, className: "flag-card" },
         h("span", { __doc: doc, className: "flag-label" }, FLAG_META[axis].label),
-        h("span", badgeAttrs, flagVal ? FLAG_LABELS[flagVal] ?? flagVal : "NON MESURÉ"),
+        h("span", badgeAttrs, flagVal ? FLAG_LABELS[flagVal] ?? flagVal : "Non mesuré"),
         h("span", { __doc: doc, className: "flag-hint tabular-nums" }, buildAxisHint(axis, lakeAxis))
       )
     );
@@ -145,12 +186,17 @@ export async function mount(container, ctx = {}) {
       h(
         "span",
         { __doc: doc, className: "section-meta tabular-nums" },
-        bundle?.meta?.as_of ? `Lakehouse ${bundle.meta.as_of}` : "Mode local Ledger"
+        buildModeLabel(ctx, bundle)
       )
     ),
     flagsGrid,
     thresholdChips.length > 0
-      ? h("div", { __doc: doc, className: "thresholds-bar" }, ...thresholdChips)
+      ? h(
+          "div",
+          { __doc: doc, className: "thresholds-bar", "aria-label": "Seuils et cibles certifiés" },
+          h("span", { __doc: doc, className: "section-meta" }, "Seuils certifiés :"),
+          ...thresholdChips
+        )
       : null,
     lockItems.length > 0
       ? h("div", { __doc: doc, className: "interference-bar" }, ...lockItems)
@@ -293,7 +339,7 @@ export async function mount(container, ctx = {}) {
     h(
       "div",
       { __doc: doc, className: "native-actions" },
-      h("button", { __doc: doc, type: "submit", className: "btn btn-primary" }, "✓ Valider le Parcours Matin (1 commit)")
+      h("button", { __doc: doc, type: "submit", className: "btn btn-primary" }, "✓ Enregistrer le bilan matin")
     ),
     checkinFeedback
   );
@@ -305,7 +351,7 @@ export async function mount(container, ctx = {}) {
       "div",
       { __doc: doc, className: "section-head" },
       h("h2", { __doc: doc, className: "section-title" }, "⚡ Parcours Matin Guidé (Check-in 2 min)"),
-      h("span", { __doc: doc, className: "section-meta" }, "1 commit atomique → Ledger + Outbox + Intervals")
+      h("span", { __doc: doc, className: "section-meta" }, "Enregistrement unique · Synchronisé")
     ),
     checkinForm
   );
@@ -342,8 +388,8 @@ export async function mount(container, ctx = {}) {
     h(
       "div",
       { __doc: doc, className: "section-head" },
-      h("h2", { __doc: doc, className: "section-title" }, "Tests unitaires 1-tap (vues SPA natives)"),
-      h("span", { __doc: doc, className: "section-meta" }, "4/4 hors iframe")
+      h("h2", { __doc: doc, className: "section-title" }, "Tests individuels"),
+      h("span", { __doc: doc, className: "section-meta" }, "Accès rapide")
     ),
     quickGrid
   );
@@ -422,7 +468,31 @@ export async function mount(container, ctx = {}) {
   );
 }
 
+export async function mount(container, ctx = {}) {
+  unmount();
+  activeContainer = container;
+  renderCockpitInto(container, ctx);
+  if (ctx.bridge && typeof ctx.bridge.subscribe === "function") {
+    unsubscribeBridge = ctx.bridge.subscribe((msg) => {
+      if (
+        activeContainer === container &&
+        (msg?.type === HUB_EVENTS.SNAPSHOT_UPDATED || msg?.type === HUB_EVENTS.LEDGER_UPDATED)
+      ) {
+        renderCockpitInto(container, ctx);
+      }
+    });
+  }
+}
+
 export function unmount() {
+  if (unsubscribeBridge) {
+    try {
+      unsubscribeBridge();
+    } catch {
+      // Désinscription best-effort
+    }
+    unsubscribeBridge = null;
+  }
   if (activeContainer) {
     clearEl(activeContainer);
     activeContainer = null;

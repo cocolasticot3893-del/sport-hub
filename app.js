@@ -120,6 +120,7 @@ function initDomRefs() {
     vLlmModelList: document.getElementById("vLlmModelList"),
     btnRefreshModels: document.getElementById("btnRefreshModels"),
     btnOpenSettings: document.getElementById("btnOpenSettings"),
+    settingsVaultDot: document.getElementById("settingsVaultDot"),
     btnCloseSettings: document.getElementById("btnCloseSettings"),
     btnCancelSettings: document.getElementById("btnCancelSettings"),
     chkIncludeApiKeys: document.getElementById("chkIncludeApiKeys"),
@@ -337,9 +338,13 @@ function registerRootServiceWorker() {
 }
 
 function updateStatusPill() {
+  const applyDot = (st) => {
+    if (els.settingsVaultDot) els.settingsVaultDot.dataset.state = st;
+  };
   if (!navigator.onLine) {
     els.statusPill.dataset.state = "offline";
     els.statusText.textContent = "Hors-ligne";
+    applyDot("offline");
     return;
   }
   const vault = loadVault();
@@ -348,12 +353,15 @@ function updateStatusPill() {
   if (hasIntervals && hasGemini) {
     els.statusPill.dataset.state = "ok";
     els.statusText.textContent = "Coffre-fort prêt";
+    applyDot("ok");
   } else if (hasIntervals || hasGemini) {
     els.statusPill.dataset.state = "warn";
     els.statusText.textContent = "Coffre-fort partiel";
+    applyDot("warn");
   } else {
     els.statusPill.dataset.state = "warn";
     els.statusText.textContent = "Coffre-fort à configurer";
+    applyDot("warn");
   }
 }
 
@@ -379,13 +387,24 @@ function updateDataSourcePill() {
   if (!els.btnDataSourcePill) return;
   const mode = state.dataMode || DATA_MODES.OFFLINE_CACHE;
   els.btnDataSourcePill.dataset.mode = mode;
+
+  let desktopTxt = "⚪ Hors-ligne";
+  let mobileTxt = "⚪ Hors-ligne";
   if (mode === DATA_MODES.LIVE_PC) {
-    els.btnDataSourcePill.textContent = "🟢 Lakehouse PC";
+    desktopTxt = "🟢 Lakehouse PC";
+    mobileTxt = "🟢 PC";
   } else if (mode === DATA_MODES.DRIVE_SNAPSHOT) {
-    els.btnDataSourcePill.textContent = "🟡 Snapshot Mobile";
-  } else {
-    els.btnDataSourcePill.textContent = "⚪ Hors-ligne";
+    desktopTxt = "🟡 Snapshot Mobile";
+    mobileTxt = "🟡 Mobile";
   }
+  const dSpan = document.createElement("span");
+  dSpan.className = "ds-label-desktop";
+  dSpan.textContent = desktopTxt;
+  const mSpan = document.createElement("span");
+  mSpan.className = "ds-label-mobile";
+  mSpan.textContent = mobileTxt;
+  els.btnDataSourcePill.replaceChildren(dSpan, mSpan);
+
   if (els.btnSyncLakehouse) {
     els.btnSyncLakehouse.hidden = mode !== DATA_MODES.LIVE_PC;
   }
@@ -409,7 +428,7 @@ function showHubToast(message, tone = "ok") {
   if (toastTimerId) clearTimeout(toastTimerId);
   toastTimerId = setTimeout(() => {
     if (els.hubToast) els.hubToast.hidden = true;
-  }, 4200);
+  }, 5200);
 }
 
 async function handleTriggerLakehouseSync() {
@@ -422,6 +441,7 @@ async function handleTriggerLakehouseSync() {
       state.bootstrapBundle = res.bundle;
       state.bootstrapFetchedAt = res.syncedAt;
     }
+    updateDataSourcePill();
     renderReadinessSummary();
     renderLakehouseThresholdsBar();
     if (state.activeTab === "readiness" && state.activeModuleId === null && els.nativeViewHost) {
@@ -430,7 +450,12 @@ async function handleTriggerLakehouseSync() {
       const mod = state.registry.modules.find((m) => m.id === state.activeModuleId);
       if (mod?.nativeModule) await mountNativeView(mod.nativeModule, mod.id);
     }
-    showHubToast("Lakehouse synchronisé et vue rafraîchie.", "ok");
+    if (res.partial || (Array.isArray(res.warnings) && res.warnings.length > 0)) {
+      const warnMsg = res.warnings?.[0] ? ` (${res.warnings[0]})` : "";
+      showHubToast(`Lakehouse synchronisé partiellement${warnMsg}`, "warn");
+    } else {
+      showHubToast("Lakehouse synchronisé et vue rafraîchie.", "ok");
+    }
   } catch (err) {
     showHubToast(String(err?.message || err), "error");
   } finally {
@@ -538,6 +563,9 @@ async function runDualModeSync() {
     state.bootstrapFetchedAt = res.fetchedAt;
     updateDataSourcePill();
     renderReadinessSummary();
+    if (state.activeTab === "readiness" && state.activeModuleId === null && els.nativeViewHost) {
+      await mountNativeView("./modules/readiness/cockpitView.js", "readiness-cockpit");
+    }
   } catch {
     state.dataMode = DATA_MODES.OFFLINE_CACHE;
     updateDataSourcePill();
@@ -552,16 +580,19 @@ async function handlePushMobileSnapshot() {
   const prevText = els.btnPushMobileSnapshot.textContent;
   els.btnPushMobileSnapshot.textContent = "⏳ Chiffrement…";
   try {
-    await state.dataClient.pushEncryptedMobileSnapshot(state.bootstrapBundle);
+    const res = await state.dataClient.pushEncryptedMobileSnapshot(state.bootstrapBundle);
     els.btnPushMobileSnapshot.textContent = "✓ Snapshot chiffré";
+    showHubToast(`Snapshot mobile chiffré poussé (${res.fileName}).`, "ok");
     setTimeout(() => {
       if (els.btnPushMobileSnapshot) els.btnPushMobileSnapshot.textContent = prevText;
     }, 2500);
-  } catch {
+  } catch (err) {
+    const reason = err instanceof Error && err.message ? err.message : String(err);
     els.btnPushMobileSnapshot.textContent = "⚠ Échec Push";
+    showHubToast(`Échec Push Snapshot Drive : ${reason}`, "error");
     setTimeout(() => {
       if (els.btnPushMobileSnapshot) els.btnPushMobileSnapshot.textContent = prevText;
-    }, 2500);
+    }, 3000);
   } finally {
     els.btnPushMobileSnapshot.disabled = false;
   }
@@ -614,12 +645,12 @@ function renderSubnavPills() {
     if (!mod.enabled) {
       const tag = document.createElement("span");
       tag.className = "pill-tag";
-      tag.textContent = mod.wave;
+      tag.textContent = "Bientôt";
       pill.appendChild(tag);
     }
 
     pill.addEventListener("click", () => {
-      if (mod.enabled && mod.entry) {
+      if (mod.enabled && mod.nativeModule) {
         openModule(mod);
       } else {
         openDashboard();
@@ -652,7 +683,7 @@ function renderTabModulesGrid() {
 
     const badge = document.createElement("span");
     badge.className = `wave-badge${mod.enabled ? "" : " is-planned"}`;
-    badge.textContent = mod.enabled ? mod.wave : `Migration ${mod.wave}`;
+    badge.textContent = mod.enabled ? (mod.domain || "Actif") : "Planifié";
 
     head.append(h3, badge);
 
@@ -669,7 +700,7 @@ function renderTabModulesGrid() {
     } else {
       actionBtn.className = "btn btn-sm";
       actionBtn.disabled = true;
-      actionBtn.textContent = `Planifié (${mod.wave})`;
+      actionBtn.textContent = "Bientôt disponible";
     }
 
     card.append(head, desc, actionBtn);
@@ -722,11 +753,13 @@ function unmountActiveNativeView() {
 
 function buildNativeViewContext() {
   return {
+    bridge: state.bridge,
     dataClient: state.dataClient,
     sessionPlayer: state.sessionPlayer,
     queryString: state.activeQuery,
     getBundle: () => state.bootstrapBundle,
     getDataMode: () => state.dataMode,
+    getFetchedAt: () => state.bootstrapFetchedAt,
     openModuleById: (modId, query = "") => {
       const target = state.registry.modules.find((m) => m.id === modId && m.enabled);
       if (target) openModule(target, { queryString: query });
@@ -738,17 +771,47 @@ function buildNativeViewContext() {
   };
 }
 
+function renderNativeLoadError(viewId, err) {
+  if (!els.nativeViewHost) return;
+  const card = document.createElement("article");
+  card.className = "section-card";
+  const title = document.createElement("h2");
+  title.className = "section-title";
+  title.textContent = `Erreur de chargement du module (${viewId})`;
+  const msg = document.createElement("p");
+  msg.className = "section-meta";
+  msg.textContent = err instanceof Error && err.message ? err.message : String(err);
+  const backBtn = document.createElement("button");
+  backBtn.type = "button";
+  backBtn.className = "btn btn-primary btn-sm";
+  backBtn.textContent = "Retour à l'accueil";
+  backBtn.addEventListener("click", () => openDashboard());
+  card.append(title, msg, backBtn);
+  els.nativeViewHost.replaceChildren(card);
+  els.nativeViewHost.hidden = false;
+  els.dashboardView.hidden = true;
+}
+
 async function mountNativeView(moduleSpecifier, viewId) {
   if (!els.nativeViewHost) return;
-  unmountActiveNativeView();
+  state.nativeMountSeq += 1;
   const seq = state.nativeMountSeq;
+
+  const mod = await import(moduleSpecifier);
+  if (seq !== state.nativeMountSeq) return;
+
+  if (state.activeNativeModule && typeof state.activeNativeModule.unmount === "function") {
+    try {
+      state.activeNativeModule.unmount();
+    } catch {
+      // Nettoyage best-effort
+    }
+  }
+  state.activeNativeModule = mod;
   els.dashboardView.hidden = true;
   els.nativeViewHost.hidden = false;
   els.nativeViewHost.dataset.view = viewId;
 
-  const mod = await import(moduleSpecifier);
-  if (seq !== state.nativeMountSeq) return;
-  state.activeNativeModule = mod;
   if (typeof mod.mount === "function") {
     await mod.mount(els.nativeViewHost, buildNativeViewContext());
   }
@@ -762,7 +825,8 @@ function openDashboard() {
   syncHash();
 
   if (state.activeTab === "readiness" && els.nativeViewHost) {
-    mountNativeView("./modules/readiness/cockpitView.js", "readiness-cockpit").catch(() => {
+    mountNativeView("./modules/readiness/cockpitView.js", "readiness-cockpit").catch((err) => {
+      showHubToast(`Erreur Cockpit : ${err instanceof Error ? err.message : String(err)}`, "error");
       unmountActiveNativeView();
       els.dashboardView.hidden = false;
       renderReadinessSummary();
@@ -791,8 +855,10 @@ function openModule(mod, { queryString = "" } = {}) {
     renderSubnavPills();
     updateHeaderForCurrentView();
     syncHash();
-    mountNativeView(mod.nativeModule, mod.id).catch(() => {
-      selectTab(mod.tab);
+    mountNativeView(mod.nativeModule, mod.id).catch((err) => {
+      const reason = err instanceof Error && err.message ? err.message : String(err);
+      showHubToast(`Impossible d'ouvrir ${mod.name} : ${reason}`, "error");
+      renderNativeLoadError(mod.id, err);
     });
     return;
   }

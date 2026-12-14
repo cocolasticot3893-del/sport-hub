@@ -197,8 +197,8 @@ describe("sw.js & garde-fous Qualité/Sécurité", () => {
     assert.match(swSource, /caches\.delete\s*\(/);
   });
 
-  it("utilise CACHE_VERSION sport-hub-v16 stratifié en 2 paliers (< 260 Ko Palier 0) et couvre 100 % des assets runtime", () => {
-    assert.match(swSource, /const\s+CACHE_VERSION\s*=\s*"sport-hub-v16"\s*;/);
+  it("utilise CACHE_VERSION sport-hub-v17 stratifié en 2 paliers (< 260 Ko Palier 0) et couvre 100 % des assets runtime", () => {
+    assert.match(swSource, /const\s+CACHE_VERSION\s*=\s*"sport-hub-v17"\s*;/);
     const t0Match = swSource.match(/const\s+TIER0_ASSETS\s*=\s*\[([\s\S]*?)\];/);
     const t1Match = swSource.match(/const\s+TIER1_ASSETS\s*=\s*\[([\s\S]*?)\];/);
     assert.ok(t0Match, "TIER0_ASSETS introuvable dans sw.js");
@@ -1775,5 +1775,92 @@ describe("Lot 6 — Intégration E2E des 13 vues SPA + Cockpit, Sync 1-clic & Ch
 
     nextStatus = 409;
     await assert.rejects(() => client.triggerLakehouseSync(), /déjà en cours/);
+  });
+});
+
+describe("Lot 6b — Layout PC/Mobile, Finition Pro & Cockpit SNAPSHOT_UPDATED", () => {
+  it("supprime tout jargon technique (Lot 3/4, hors iframe, 1 commit) du registre et des vues", () => {
+    const registryRaw = fs.readFileSync(path.join(HUB_ROOT, "config/modules.registry.json"), "utf8");
+    assert.doesNotMatch(registryRaw, /Lot\s+[234]/i);
+    const cockpitRaw = fs.readFileSync(path.join(HUB_ROOT, "modules/readiness/cockpitView.js"), "utf8");
+    assert.doesNotMatch(cockpitRaw, /hors iframe/i);
+    assert.doesNotMatch(cockpitRaw, /1 commit/i);
+    assert.match(cockpitRaw, /Tests individuels/);
+    assert.match(cockpitRaw, /Accès rapide/);
+    assert.match(cockpitRaw, /Enregistrement unique · Synchronisé/);
+    assert.match(cockpitRaw, /Enregistrer le bilan matin/);
+  });
+
+  it("impose le rail desktop margin-left: 216px et la barre basse mobile repeat(3, minmax(0, 1fr))", () => {
+    const css = fs.readFileSync(path.join(HUB_ROOT, "styles.css"), "utf8");
+    assert.match(css, /margin-left:\s*216px\s*;/);
+    assert.match(css, /width:\s*calc\(100%\s*-\s*216px\)\s*;/);
+    assert.match(css, /grid-template-columns:\s*repeat\(3,\s*minmax\(0,\s*1fr\)\)\s*;/);
+    assert.match(css, /overflow-x:\s*clip\s*;/);
+  });
+
+  it("rafraîchit automatiquement cockpitView dès la réception de SNAPSHOT_UPDATED", async () => {
+    const doc = createMinimalDocument();
+    const host = doc.createElement("section");
+    const store = new Map();
+    const storage = {
+      getItem: (k) => (store.has(k) ? store.get(k) : null),
+      setItem: (k, v) => store.set(k, String(v)),
+      removeItem: (k) => store.delete(k),
+    };
+    const bridge = createHubBridge({ source: "test-lot6b", BroadcastChannelImpl: null, windowImpl: null });
+
+    let liveBundle = null;
+    let liveMode = DATA_MODES.OFFLINE_CACHE;
+
+    await cockpitView.mount(host, {
+      doc,
+      bridge,
+      storageImpl: storage,
+      getBundle: () => liveBundle,
+      getDataMode: () => liveMode,
+    });
+
+    assert.ok(host.textContent.includes("Mode local"));
+    assert.ok(!host.textContent.includes("eFTP 400"));
+
+    // Simule l'arrivée asynchrone du bundle LIVE_PC + publication SNAPSHOT_UPDATED
+    liveMode = DATA_MODES.LIVE_PC;
+    liveBundle = {
+      meta: { as_of: "2026-12-14" },
+      context_metrics: {
+        thresholds: {
+          eftp_watts: { value: 400, unit: "W" },
+          sv1_watts: { value: 268, unit: "W" },
+          sv2_watts: { value: 355, unit: "W" },
+        },
+      },
+      cockpit_today: {
+        as_of: "2026-12-14",
+        axes: {
+          sna: {
+            status: "GREEN",
+            hrv_latest: 72,
+            hrv_z_28d: 0.45,
+            resting_hr_latest: 47,
+            rhr_z_28d: -0.2,
+            measured_date: "2026-12-14",
+            is_today: true,
+          },
+          snc: { status: "UNMEASURED" },
+          tendon: { status: "GREEN", ankle_stiffness_latest: 2, measured_date: "2026-12-14", is_today: true },
+        },
+      },
+    };
+    bridge.publish(HUB_EVENTS.SNAPSHOT_UPDATED, { mode: DATA_MODES.LIVE_PC });
+
+    assert.ok(host.textContent.includes("Lakehouse PC"));
+    assert.ok(host.textContent.includes("eFTP 400 W"));
+    assert.ok(host.textContent.includes("SV1 268 W"));
+    assert.ok(host.textContent.includes("SV2 355 W"));
+    assert.ok(host.textContent.includes("HRV 72 ms"));
+
+    cockpitView.unmount();
+    bridge.close();
   });
 });

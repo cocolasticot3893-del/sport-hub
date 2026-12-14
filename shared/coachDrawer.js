@@ -12,7 +12,7 @@ const MODULE_GUIDES = Object.freeze({
   cockpit: {
     title: "Cockpit Readiness & Parcours Matin",
     tips: [
-      "Enchaîne Handgrip, WBLT, Neuro 90s et CMJ en 2 minutes avec un seul commit atomique.",
+      "Enchaîne Handgrip, WBLT, Neuro 90s et CMJ en 2 minutes avec un seul enregistrement synchronisé.",
       "Les z-scores 28j (SNA / SNC / Tendon) proviennent de athlete_master.duckdb ou du snapshot chiffré.",
       "Un drapeau ROUGE (z <= -1,5) signale une fatigue avérée : allège l'intensité ou décale kBox.",
     ],
@@ -172,14 +172,23 @@ export function createCoachDrawer({
     const b = liveCtx.bundle;
     const th = b?.context_metrics?.thresholds || {};
     const ax = b?.cockpit_today?.axes || {};
+    const formatAxisStatus = (raw) => {
+      if (raw === "GREEN") return "Vert";
+      if (raw === "AMBER") return "Ambre";
+      if (raw === "RED") return "Rouge";
+      return "—";
+    };
     const ctxBadges = [];
     ctxBadges.push(b?.meta?.as_of ? `Snapshot ${b.meta.as_of}` : "Mode local (sans snapshot)");
     if (th?.eftp_watts?.value) ctxBadges.push(`eFTP ${Math.round(th.eftp_watts.value)}W`);
+    else if (th?.ftp_watts?.value) ctxBadges.push(`FTP ${Math.round(th.ftp_watts.value)}W`);
     if (th?.sv1_watts?.value && th?.sv2_watts?.value) {
       ctxBadges.push(`SV1/SV2 ${Math.round(th.sv1_watts.value)}/${Math.round(th.sv2_watts.value)}W`);
     }
-    if (ax?.sna?.status || ax?.snc?.status || ax?.tendon?.status) {
-      ctxBadges.push(`Feux ${ax?.sna?.status || "—"}/${ax?.snc?.status || "—"}/${ax?.tendon?.status || "—"}`);
+    if (ax?.sna || ax?.snc || ax?.tendon) {
+      ctxBadges.push(
+        `SNA: ${formatAxisStatus(ax?.sna?.status)} · SNC: ${formatAxisStatus(ax?.snc?.status)} · Tendon: ${formatAxisStatus(ax?.tendon?.status)}`
+      );
     }
     guideBoxEl.appendChild(
       h(
