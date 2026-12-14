@@ -2,7 +2,7 @@
  * Service Worker racine unique pour Sport Hub (stratifié en 2 paliers).
  */
 
-const CACHE_VERSION = "sport-hub-v21";
+const CACHE_VERSION = "sport-hub-v22";
 
 const TIER0_ASSETS = [
   "./",

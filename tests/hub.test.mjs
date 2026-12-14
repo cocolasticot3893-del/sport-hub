@@ -202,8 +202,8 @@ describe("sw.js & garde-fous Qualité/Sécurité", () => {
     assert.match(swSource, /caches\.delete\s*\(/);
   });
 
-  it("utilise CACHE_VERSION sport-hub-v21 stratifié en 2 paliers (< 260 Ko Palier 0) et couvre 100 % des assets runtime", () => {
-    assert.match(swSource, /const\s+CACHE_VERSION\s*=\s*"sport-hub-v21"\s*;/);
+  it("utilise CACHE_VERSION sport-hub-v22 stratifié en 2 paliers (< 260 Ko Palier 0) et couvre 100 % des assets runtime", () => {
+    assert.match(swSource, /const\s+CACHE_VERSION\s*=\s*"sport-hub-v22"\s*;/);
     const t0Match = swSource.match(/const\s+TIER0_ASSETS\s*=\s*\[([\s\S]*?)\];/);
     const t1Match = swSource.match(/const\s+TIER1_ASSETS\s*=\s*\[([\s\S]*?)\];/);
     assert.ok(t0Match, "TIER0_ASSETS introuvable dans sw.js");
@@ -2220,6 +2220,115 @@ describe("Courbes historiques & métriques synthétiques des tests (shared/testH
     assert.ok(host.textContent.includes("Évolution Handgrip"));
     assert.ok(host.textContent.includes("54.5 kg"));
     hgView.unmount();
+    assert.equal(host.children.length, 0);
+  });
+});
+
+describe("NeuroReadiness 90s — Protocole unique & Historique Intervals.icu", () => {
+  it("supprime le mode PVT-B Rapide (10 essais) et conserve le protocole unique 90s", () => {
+    const neuroSrc = readUtf8("modules/readiness/neuro-readiness/view.js");
+    assert.doesNotMatch(neuroSrc, /PVT-B Rapide|QUICK_TRIALS|btnModeQuick|btnModeCombo|protocolMode/);
+    assert.match(neuroSrc, /PVT 60s \+ Stroop 30s/);
+    assert.match(neuroSrc, /✕ Quitter/);
+
+    const cockpitSrc = readUtf8("modules/readiness/cockpitView.js");
+    assert.doesNotMatch(cockpitSrc, /Réflexes 10 essais/);
+  });
+
+  it("extrait et fusionne/déduplique proprement les mesures Neuro depuis Intervals.icu Wellness", () => {
+    const remote = neuroView.extractNeuroEntriesFromIntervalsWellness([
+      { id: "2026-12-10", PvtMedian: 242, PvtLapses: 0, StroopIES: 615, CognitiveZ: 0.45 },
+      { id: "2026-12-12", PvtMedian: 258, PvtLapses: 1, StroopIES: 660, CognitiveZ: -0.3 },
+      { id: "2026-12-11", restingHR: 48 }, // sans PvtMedian -> ignoré
+    ]);
+    assert.equal(remote.length, 2);
+    assert.equal(remote[0].date, "2026-12-10");
+    assert.equal(remote[0].pvtMedian, 242);
+    assert.equal(remote[0].stroopIES, 615);
+    assert.equal(remote[1].flag, "AMBER");
+
+    const local = [
+      { date: "2026-12-12", pvtMedian: 255, pvtSpeed: 3.92, pvtLapses: 0, falseStarts: 1, flag: "GREEN", source: "local" },
+      { date: "2026-12-14", pvtMedian: 230, pvtSpeed: 4.35, pvtLapses: 0, falseStarts: 0, flag: "GREEN", source: "local" },
+    ];
+    const merged = neuroView.mergeNeuroHistory(local, remote);
+    assert.equal(merged.length, 3);
+    assert.equal(merged[0].date, "2026-12-14");
+    // Déduplication 2026-12-12 : priorité local (pvtMedian=255, pvtSpeed=3.92) + enrichissement StroopIES Intervals
+    const d12 = merged.find((x) => x.date === "2026-12-12");
+    assert.equal(d12.pvtMedian, 255);
+    assert.equal(d12.pvtSpeed, 3.92);
+    assert.equal(d12.stroopIES, 660);
+    assert.equal(merged[2].date, "2026-12-10");
+  });
+
+  it("charge l'historique Intervals.icu dans neuro-readiness/view.js et gère hors-ligne / sans identifiants", async () => {
+    const makeStore = () => {
+      const m = new Map();
+      return {
+        getItem: (k) => (m.has(k) ? m.get(k) : null),
+        setItem: (k, v) => m.set(k, String(v)),
+        removeItem: (k) => m.delete(k),
+      };
+    };
+
+    // 1. Sans identifiants -> skipped proprement
+    const noCredsRes = await neuroView.syncNeuroHistoryFromIntervals({ storageImpl: makeStore() });
+    assert.equal(noCredsRes.skipped, true);
+    assert.equal(noCredsRes.imported, 0);
+
+    // 2. Avec vault configuré mais hors-ligne -> offline = true
+    const offlineStore = makeStore();
+    offlineStore.setItem(
+      "GLOBAL_ATHLETE_VAULT_V1",
+      JSON.stringify({ INTERVALS_ATHLETE_ID: "i999", INTERVALS_API_KEY: "secret-key" })
+    );
+    const offlineRes = await neuroView.syncNeuroHistoryFromIntervals({
+      storageImpl: offlineStore,
+      navigatorImpl: { onLine: false },
+    });
+    assert.equal(offlineRes.offline, true);
+    assert.equal(offlineRes.skipped, true);
+
+    // 3. Avec vault configuré et fetch Intervals.icu -> alimente neuro_history et la vue montée
+    const liveStore = makeStore();
+    liveStore.setItem(
+      "GLOBAL_ATHLETE_VAULT_V1",
+      JSON.stringify({ INTERVALS_ATHLETE_ID: "i999", INTERVALS_API_KEY: "secret-key" })
+    );
+    let requestedUrl = "";
+    const mockFetch = async (url) => {
+      requestedUrl = String(url);
+      return {
+        ok: true,
+        status: 200,
+        headers: { get: () => "application/json" },
+        json: async () => [
+          { id: "2026-12-10", PvtMedian: 248, PvtLapses: 0, StroopIES: 620, CognitiveZ: 0.2 },
+          { id: "2026-12-14", PvtMedian: 232, PvtLapses: 0, StroopIES: 590, CognitiveZ: 0.7 },
+        ],
+      };
+    };
+
+    const doc = createMinimalDocument();
+    const host = doc.createElement("div");
+    await neuroView.mount(host, {
+      doc,
+      storageImpl: liveStore,
+      fetchImpl: mockFetch,
+      navigatorImpl: { onLine: true },
+    });
+    // Laisse la synchro asynchrone lancée au mount se terminer
+    await new Promise((resolve) => setTimeout(resolve, 25));
+
+    assert.match(requestedUrl, /intervals\.icu\/api\/v1\/athlete\/i999\/wellness\?oldest=/);
+    assert.ok(host.textContent.includes("232 ms"));
+    assert.ok(host.textContent.includes("248 ms"));
+    assert.ok(!host.textContent.includes("PVT-B Rapide"));
+    const saved = JSON.parse(liveStore.getItem("neuro_history") || "[]");
+    assert.equal(saved.length, 2);
+
+    neuroView.unmount();
     assert.equal(host.children.length, 0);
   });
 });

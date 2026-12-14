@@ -391,7 +391,7 @@ function renderCockpitInto(container, ctx) {
   const quickModules = [
     { id: "handgrip", icon: "✊", title: "Handgrip", desc: "Force bilatérale G/D & z-score SNC" },
     { id: "wblt-ankle", icon: "🦶", title: "WBLT Cheville", desc: "Dorsiflexion G/D & raideur Achille" },
-    { id: "neuro-readiness", icon: "🧠", title: "Neuro PVT-B", desc: "Réflexes 10 essais (performance.now)" },
+    { id: "neuro-readiness", icon: "🧠", title: "Neuro 90s", desc: "PVT-B 60s + Stroop 30s (SNC)" },
     { id: "cmj", icon: "🦘", title: "CMJ Lab", desc: "Temps de vol, hauteur & RSI-mod" },
   ];
 

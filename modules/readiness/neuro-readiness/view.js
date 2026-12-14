@@ -1,13 +1,14 @@
 /**
- * Vue SPA native NeuroReadiness (`modules/readiness/neuro-readiness/view.js`).
- * - Deux protocoles au choix : PVT-B Rapide (10 essais) ou Combo 90s (PVT-B 60s + Stroop 30s).
- * - Mode Focus épuré pendant le test (masque le chrome secondaire sans overflow:hidden sticky),
- *   synchronisation `requestAnimationFrame` + compteur live ms, WakeLock best-effort.
- * - Persistance `neuro_history`, raccordement `ECOSYSTEM_ACTIVITY_LEDGER_V1` (`snc`, `source: "direct"`),
- *   diffusion `hubBridge.js` et fallback `GLOBAL_ATHLETE_VAULT_V1` (`neuro_cfg`).
+ * Vue SPA native NeuroReadiness 90s (`modules/readiness/neuro-readiness/view.js`).
+ * - Protocole unique 90 s (PVT-B 60 s + Stroop Dynamique 30 s) avec mode Focus plein-écran.
+ * - Synchronisation `requestAnimationFrame` + compteur live `ms` (`tabular-nums`), WakeLock best-effort.
+ * - Chargement & fusion de l'historique Intervals.icu (`/wellness`) avec `neuro_history`,
+ *   raccordement `ECOSYSTEM_ACTIVITY_LEDGER_V1` (`snc`, `source: "direct"`), `hubBridge.js`
+ *   et fallback `GLOBAL_ATHLETE_VAULT_V1` (`neuro_cfg`).
  */
 
 import { clearEl, h } from "../../../shared/dom.js";
+import { fetchWellness } from "../../../shared/intervalsApi.js";
 import { mountTestHistoryWidget } from "../../../shared/testHistoryWidget.js";
 import {
   commitReadinessMeasurement,
@@ -23,10 +24,11 @@ import {
 
 const HISTORY_KEY = "neuro_history";
 const LOCAL_CFG_KEY = "neuro_cfg";
-const QUICK_TRIALS = 10;
 const COMBO_PVT_MS = 60000;
 const COMBO_STROOP_MS = 30000;
 const LAPSE_THRESHOLD_MS = 355;
+const MAX_HISTORY_ITEMS = 365;
+const INTERVALS_HISTORY_DAYS = 180;
 
 const STROOP_COLORS = [
   { name: "ROUGE", hex: "#ef4444" },
@@ -47,6 +49,200 @@ let liveRafId = null;
 let wakeLockSentinel = null;
 /** @type {((active: boolean) => void) | null} */
 let activeFocusSetter = null;
+let activeMountToken = 0;
+
+function toFinitePos(v) {
+  const n = Number(v);
+  return Number.isFinite(n) && n > 0 ? n : null;
+}
+
+function toFiniteNum(v) {
+  if (v === null || v === undefined || v === "") return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+}
+
+/**
+ * Extrait et normalise les mesures NeuroReadiness (PVT / Stroop / Z-score)
+ * depuis une liste d'enregistrements Wellness Intervals.icu ou snapshot Lakehouse.
+ * @param {unknown} records
+ * @returns {Array<Record<string, unknown>>}
+ */
+export function extractNeuroEntriesFromIntervalsWellness(records) {
+  if (!Array.isArray(records)) return [];
+  const out = [];
+  for (const row of records) {
+    if (!row || typeof row !== "object") continue;
+    const rawDate = String(row.id ?? row.date ?? "").trim().slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(rawDate)) continue;
+
+    const pvtMedian = toFinitePos(row.PvtMedian ?? row.pvtMedian ?? row.pvt_median);
+    if (pvtMedian === null) continue;
+
+    const pvtLapses = toFiniteNum(row.PvtLapses ?? row.pvtLapses ?? row.pvt_lapses) ?? 0;
+    const stroopIES = toFinitePos(row.StroopIES ?? row.stroopIES ?? row.stroop_ies);
+    const stroopAcc = toFiniteNum(row.StroopAcc ?? row.stroopAcc ?? row.stroop_acc);
+    const pvtSpeed = toFinitePos(row.PvtSpeed ?? row.pvtSpeed ?? row.pvt_speed);
+    const z = toFiniteNum(row.CognitiveZ ?? row.cognitiveZ ?? row.cognitive_z ?? row.z);
+
+    const flag =
+      pvtLapses >= 2 || pvtMedian >= 285
+        ? "RED"
+        : pvtLapses >= 1
+          ? "AMBER"
+          : z !== null
+            ? flagFromZScore(z, false)
+            : "GREEN";
+
+    out.push({
+      date: rawDate,
+      protocol: "combo90",
+      pvtMedian: Math.round(pvtMedian),
+      ...(pvtSpeed !== null ? { pvtSpeed: Math.round(pvtSpeed * 100) / 100 } : {}),
+      pvtLapses: Math.max(0, Math.round(pvtLapses)),
+      falseStarts: 0,
+      ...(stroopIES !== null ? { stroopIES: Math.round(stroopIES) } : {}),
+      ...(stroopAcc !== null ? { stroopAcc: Math.round(stroopAcc) } : {}),
+      z,
+      flag,
+      source: "intervals",
+    });
+  }
+  return out;
+}
+
+/**
+ * Fusionne et déduplique par date (`YYYY-MM-DD`) l'historique local `neuro_history`
+ * et les points importés depuis Intervals.icu (tri décroissant par date).
+ * @param {Array<Record<string, unknown>>} localEntries
+ * @param {Array<Record<string, unknown>>} remoteEntries
+ * @param {number} [maxItems=365]
+ */
+export function mergeNeuroHistory(localEntries = [], remoteEntries = [], maxItems = MAX_HISTORY_ITEMS) {
+  /** @type {Map<string, Record<string, unknown>>} */
+  const byDate = new Map();
+
+  if (Array.isArray(remoteEntries)) {
+    for (const r of remoteEntries) {
+      const d = String(r?.date ?? "").trim().slice(0, 10);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) continue;
+      if (toFinitePos(r?.pvtMedian) === null) continue;
+      byDate.set(d, { ...r, date: d });
+    }
+  }
+
+  if (Array.isArray(localEntries)) {
+    for (const l of localEntries) {
+      const d = String(l?.date ?? "").trim().slice(0, 10);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) continue;
+      if (toFinitePos(l?.pvtMedian) === null) continue;
+      const existing = byDate.get(d);
+      if (existing) {
+        // Priorité aux détails locaux (ex: pvtSpeed, falseStarts, stroopAcc) tout en complétant depuis Intervals
+        byDate.set(d, {
+          ...existing,
+          ...l,
+          date: d,
+          stroopIES: l.stroopIES ?? existing.stroopIES,
+          stroopAcc: l.stroopAcc ?? existing.stroopAcc,
+          z: l.z ?? existing.z,
+          pvtLapses: l.pvtLapses ?? existing.pvtLapses ?? 0,
+        });
+      } else {
+        byDate.set(d, { ...l, date: d });
+      }
+    }
+  }
+
+  return Array.from(byDate.values())
+    .sort((a, b) => String(b.date).localeCompare(String(a.date)))
+    .slice(0, maxItems);
+}
+
+/**
+ * Charge l'historique NeuroReadiness depuis l'API Wellness Intervals.icu,
+ * fusionne/déduplique avec `neuro_history` et persiste localement.
+ */
+export async function syncNeuroHistoryFromIntervals({
+  storageImpl = null,
+  fetchImpl = globalThis.fetch,
+  navigatorImpl = typeof navigator !== "undefined" ? navigator : null,
+  days = INTERVALS_HISTORY_DAYS,
+  now = new Date(),
+  bundleDaily = null,
+} = {}) {
+  let local = readLocalArray(HISTORY_KEY, storageImpl);
+
+  // Enrichissement instantané hors-réseau depuis le snapshot Lakehouse si disponible
+  if (Array.isArray(bundleDaily) && bundleDaily.length > 0) {
+    const fromBundle = extractNeuroEntriesFromIntervalsWellness(bundleDaily);
+    if (fromBundle.length > 0) {
+      local = mergeNeuroHistory(local, fromBundle, MAX_HISTORY_ITEMS);
+      writeLocalArray(HISTORY_KEY, local, MAX_HISTORY_ITEMS, storageImpl);
+    }
+  }
+
+  const creds = resolveIntervalsCredentials({ localConfigKey: LOCAL_CFG_KEY, storageImpl });
+  if (!creds.configured || typeof fetchImpl !== "function") {
+    return {
+      ok: false,
+      skipped: true,
+      offline: false,
+      imported: 0,
+      entries: local,
+      message: "Intervals.icu non configuré (historique local).",
+    };
+  }
+  if (navigatorImpl && navigatorImpl.onLine === false) {
+    return {
+      ok: false,
+      skipped: true,
+      offline: true,
+      imported: 0,
+      entries: local,
+      message: "Hors-ligne : historique local affiché.",
+    };
+  }
+
+  const newest = todayLocalIso(now);
+  const oldestDate = new Date(now.getTime() - Math.max(14, Number(days) || INTERVALS_HISTORY_DAYS) * 86_400_000);
+  const oldest = todayLocalIso(oldestDate);
+
+  try {
+    const records = await fetchWellness({
+      oldest,
+      newest,
+      athleteId: creds.athleteId,
+      apiKey: creds.apiKey,
+      storageImpl,
+      fetchImpl,
+      maxRetries: 1,
+    });
+    const remote = extractNeuroEntriesFromIntervalsWellness(records);
+    const merged = mergeNeuroHistory(local, remote, MAX_HISTORY_ITEMS);
+    writeLocalArray(HISTORY_KEY, merged, MAX_HISTORY_ITEMS, storageImpl);
+    return {
+      ok: true,
+      skipped: false,
+      offline: false,
+      imported: remote.length,
+      entries: merged,
+      message:
+        remote.length > 0
+          ? `Historique Intervals.icu synchronisé (${remote.length} mesure${remote.length > 1 ? "s" : ""}).`
+          : "Intervals.icu connecté (aucune mesure Neuro sur la période).",
+    };
+  } catch {
+    return {
+      ok: false,
+      skipped: false,
+      offline: false,
+      imported: 0,
+      entries: local,
+      message: "Historique Intervals.icu indisponible (local affiché).",
+    };
+  }
+}
 
 function clearTimersAndLocks() {
   if (pendingTimer !== null) {
@@ -81,13 +277,14 @@ function shuffleArray(items) {
 
 export async function mount(container, ctx = {}) {
   unmount();
+  activeMountToken += 1;
+  const myMountToken = activeMountToken;
   activeContainer = container;
   activeFocusSetter = typeof ctx.setFocusMode === "function" ? ctx.setFocusMode : null;
   const doc = ctx.doc ?? undefined;
   const storage = ctx.storageImpl ?? null;
 
   let history = readLocalArray(HISTORY_KEY, storage);
-  let protocolMode = "quick"; // "quick" (10 essais) | "combo" (PVT 60s + Stroop 30s)
   let phase = "idle"; // idle | pvt_wait | pvt_go | pvt_lock | transition | stroop_active | stroop_lock | done
   let trials = [];
   let falseStarts = 0;
@@ -101,14 +298,11 @@ export async function mount(container, ctx = {}) {
   let lastIntervalsPatch = null;
   let lastSavedDate = todayLocalIso();
 
-  const btnModeQuick = /** @type {HTMLButtonElement} */ (
-    h("button", { __doc: doc, type: "button", className: "btn btn-sm readiness-mode-btn", dataset: { active: "true" } }, "PVT-B Rapide (10)")
-  );
-  const btnModeCombo = /** @type {HTMLButtonElement} */ (
-    h("button", { __doc: doc, type: "button", className: "btn btn-sm readiness-mode-btn", dataset: { active: "false" } }, "Combo 90s (PVT + Stroop)")
-  );
   const btnAbort = /** @type {HTMLButtonElement} */ (
     h("button", { __doc: doc, type: "button", className: "btn btn-ghost btn-sm", hidden: true }, "✕ Quitter")
+  );
+  const btnSyncHistory = /** @type {HTMLButtonElement} */ (
+    h("button", { __doc: doc, type: "button", className: "btn btn-ghost btn-sm" }, "↻ Sync Intervals")
   );
   const btnOpenKeys = /** @type {HTMLButtonElement} */ (
     h("button", { __doc: doc, type: "button", className: "btn btn-ghost btn-sm" }, "⚙ Clés")
@@ -122,12 +316,12 @@ export async function mount(container, ctx = {}) {
 
   const progressFill = h("div", { __doc: doc, className: "neuro-progress-fill" });
   const progressBar = h("div", { __doc: doc, className: "neuro-progress-bar" }, progressFill);
-  const phaseLabel = h("span", { __doc: doc, className: "neuro-phase-title" }, "Prêt");
-  const progressText = h("span", { __doc: doc, className: "tabular-nums" }, `0 / ${QUICK_TRIALS} essais`);
+  const phaseLabel = h("span", { __doc: doc, className: "neuro-phase-title" }, "Prêt — Protocole 90s");
+  const progressText = h("span", { __doc: doc, className: "tabular-nums" }, "PVT 60s + Stroop 30s");
   const testHeader = h("div", { __doc: doc, className: "neuro-test-header" }, phaseLabel, progressText, btnAbort);
 
   const liveCounter = h("span", { __doc: doc, className: "pvt-live-counter tabular-nums" }, "PRÊT");
-  const padSubtext = h("span", { __doc: doc, className: "pvt-pad-sub" }, "Appuie pour démarrer le PVT-B (10 essais)");
+  const padSubtext = h("span", { __doc: doc, className: "pvt-pad-sub" }, "Appuie pour démarrer (PVT-B 60s + Stroop 30s)");
   const padBtn = /** @type {HTMLButtonElement} */ (
     h(
       "button",
@@ -244,22 +438,38 @@ export async function mount(container, ctx = {}) {
     }
   }
 
-  function applyProtocolMode(nextMode) {
-    if (phase !== "idle" && phase !== "done") return;
-    protocolMode = nextMode;
-    btnModeQuick.dataset.active = String(nextMode === "quick");
-    btnModeCombo.dataset.active = String(nextMode === "combo");
-    liveCounter.textContent = "PRÊT";
-    padSubtext.textContent =
-      nextMode === "combo"
-        ? "Appuie pour démarrer le Combo 90s (PVT 60s + Stroop 30s)"
-        : `Appuie pour démarrer le PVT-B (${QUICK_TRIALS} essais)`;
-    progressText.textContent = nextMode === "combo" ? "90 s" : `0 / ${QUICK_TRIALS} essais`;
-    setProgressPct(0);
+  async function refreshIntervalsHistory({ announce = false } = {}) {
+    btnSyncHistory.disabled = true;
+    const bundleDaily = ctx.getBundle?.()?.cockpit_today?.daily_28d ?? null;
+    const res = await syncNeuroHistoryFromIntervals({
+      storageImpl: storage,
+      fetchImpl: ctx.fetchImpl,
+      navigatorImpl: ctx.navigatorImpl,
+      bundleDaily,
+    });
+    if (activeMountToken !== myMountToken) return;
+    btnSyncHistory.disabled = false;
+    history = res.entries;
+    updateIcuBadge();
+    renderBaseline();
+    renderMetrics();
+    renderHistory();
+    activeHistoryWidget?.update();
+    if (announce || res.ok) {
+      icuStatusBadge.dataset.tone = res.ok ? "ok" : res.offline || res.skipped ? "warn" : "error";
+      if (res.ok && res.imported > 0) {
+        icuStatusBadge.textContent = `Intervals : ${res.imported} j synchronisé${res.imported > 1 ? "s" : ""}`;
+      }
+      if (announce) {
+        feedbackEl.dataset.tone = res.ok ? "ok" : res.offline || res.skipped ? "warn" : "error";
+        feedbackEl.textContent = res.message;
+      }
+    }
   }
 
-  btnModeQuick.addEventListener("click", () => applyProtocolMode("quick"));
-  btnModeCombo.addEventListener("click", () => applyProtocolMode("combo"));
+  btnSyncHistory.addEventListener("click", () => {
+    refreshIntervalsHistory({ announce: true }).catch(() => {});
+  });
 
   btnOpenKeys.addEventListener("click", () => {
     if (typeof ctx.openSettings === "function") {
@@ -278,8 +488,11 @@ export async function mount(container, ctx = {}) {
     padBtn.dataset.state = "idle";
     stroopWordEl.hidden = true;
     stroopPad.hidden = true;
-    phaseLabel.textContent = "Prêt";
-    applyProtocolMode(protocolMode);
+    phaseLabel.textContent = "Prêt — Protocole 90s";
+    liveCounter.textContent = "PRÊT";
+    padSubtext.textContent = "Appuie pour démarrer (PVT-B 60s + Stroop 30s)";
+    progressText.textContent = "PVT 60s + Stroop 30s";
+    setProgressPct(0);
     if (message) {
       feedbackEl.dataset.tone = "warn";
       feedbackEl.textContent = message;
@@ -301,18 +514,13 @@ export async function mount(container, ctx = {}) {
 
   function scheduleNextPvtTrial() {
     clearTimersAndLocks();
-    if (protocolMode === "combo") {
-      const elapsed = performance.now() - phaseStartedAt;
-      if (elapsed >= COMBO_PVT_MS) {
-        startStroopTransition();
-        return;
-      }
-      setProgressPct((elapsed / COMBO_PVT_MS) * 50);
-      progressText.textContent = `Valides : ${trials.length}`;
-    } else {
-      setProgressPct((trials.length / QUICK_TRIALS) * 100);
-      progressText.textContent = `Essai ${trials.length + 1} / ${QUICK_TRIALS}`;
+    const elapsed = performance.now() - phaseStartedAt;
+    if (elapsed >= COMBO_PVT_MS) {
+      startStroopTransition();
+      return;
     }
+    setProgressPct((elapsed / COMBO_PVT_MS) * 50);
+    progressText.textContent = `PVT : ${trials.length} essai${trials.length > 1 ? "s" : ""}`;
 
     phase = "pvt_wait";
     padBtn.dataset.state = "waiting";
@@ -441,7 +649,7 @@ export async function mount(container, ctx = {}) {
 
     let stroopIES = null;
     let stroopAcc = null;
-    if (protocolMode === "combo" && stroopTotal > 0) {
+    if (stroopTotal > 0) {
       const meanCorrect = stroopRTs.length ? stroopRTs.reduce((a, b) => a + b, 0) / stroopRTs.length : 0;
       const safeErr = Math.min(stroopErrors / stroopTotal, 0.75);
       stroopIES = stroopRTs.length ? Math.round(meanCorrect / (1 - safeErr)) : 0;
@@ -477,7 +685,7 @@ export async function mount(container, ctx = {}) {
 
     const entry = {
       date: dateIso,
-      protocol: protocolMode,
+      protocol: "combo90",
       pvtMedian: med,
       pvtSpeed,
       pvtLapses: lapses,
@@ -485,14 +693,14 @@ export async function mount(container, ctx = {}) {
       ...(stroopIES !== null ? { stroopIES, stroopAcc } : {}),
       z,
       flag,
+      source: "local",
     };
-    history = [entry, ...history.filter((x) => x.date !== dateIso)];
-    writeLocalArray(HISTORY_KEY, history, 120, storage);
+    history = mergeNeuroHistory([entry], history, MAX_HISTORY_ITEMS);
+    writeLocalArray(HISTORY_KEY, history, MAX_HISTORY_ITEMS, storage);
 
     liveCounter.textContent = `${med} ms`;
     padSubtext.textContent = `${lapses} lapse(s) · SNC ${flag} — Appuyer pour rejouer`;
-    progressText.textContent =
-      protocolMode === "combo" ? `${trials.length} PVT · ${stroopTotal} Stroop` : `${trials.length} / ${QUICK_TRIALS} essais`;
+    progressText.textContent = `${trials.length} PVT · ${stroopTotal} Stroop`;
 
     renderBaseline();
     renderMetrics(entry);
@@ -516,7 +724,7 @@ export async function mount(container, ctx = {}) {
       eventType: "neuro_readiness",
       dateIso,
       payload: {
-        protocol: protocolMode,
+        protocol: "combo90",
         pvt_median: med,
         pvt_speed: pvtSpeed,
         pvt_lapses: lapses,
@@ -572,7 +780,7 @@ export async function mount(container, ctx = {}) {
     feedbackEl.textContent = "";
     setFocus(true);
     phaseStartedAt = performance.now();
-    phaseLabel.textContent = protocolMode === "combo" ? "Phase 1/2 : PVT-B (60s)" : "PVT-B Rapide (10 essais)";
+    phaseLabel.textContent = "Phase 1/2 : PVT-B (60s)";
     if (typeof navigator !== "undefined" && navigator.wakeLock?.request) {
       navigator.wakeLock
         .request("screen")
@@ -622,11 +830,7 @@ export async function mount(container, ctx = {}) {
         feedbackEl.textContent = `${rt} ms`;
       }
 
-      if (protocolMode === "quick" && trials.length >= QUICK_TRIALS) {
-        finalizeSession().catch(() => {});
-      } else {
-        pendingTimer = setTimeout(scheduleNextPvtTrial, 420);
-      }
+      pendingTimer = setTimeout(scheduleNextPvtTrial, 420);
     }
   });
 
@@ -636,13 +840,8 @@ export async function mount(container, ctx = {}) {
     h(
       "div",
       { __doc: doc, className: "section-head neuro-card-head" },
-      h("h2", { __doc: doc, className: "section-title" }, "🧠 NeuroReadiness"),
-      h("span", { __doc: doc, className: "section-meta" }, "SNC · Direct")
-    ),
-    h(
-      "div",
-      { __doc: doc, className: "readiness-toolbar neuro-setup-bar" },
-      h("div", { __doc: doc, className: "readiness-mode-group" }, btnModeQuick, btnModeCombo)
+      h("h2", { __doc: doc, className: "section-title" }, "🧠 NeuroReadiness 90s"),
+      h("span", { __doc: doc, className: "section-meta" }, "PVT 60s + Stroop 30s · SNC")
     ),
     baselineLine,
     progressBar,
@@ -650,7 +849,14 @@ export async function mount(container, ctx = {}) {
     padBtn,
     stroopWordEl,
     stroopPad,
-    h("div", { __doc: doc, className: "readiness-status-strip neuro-post-bar" }, icuStatusBadge, btnOpenKeys, retryIcuBtn),
+    h(
+      "div",
+      { __doc: doc, className: "readiness-status-strip neuro-post-bar" },
+      icuStatusBadge,
+      btnSyncHistory,
+      btnOpenKeys,
+      retryIcuBtn
+    ),
     metricsBox,
     feedbackEl
   );
@@ -699,9 +905,11 @@ export async function mount(container, ctx = {}) {
   renderBaseline();
   renderMetrics();
   renderHistory();
+  refreshIntervalsHistory({ announce: false }).catch(() => {});
 }
 
 export function unmount() {
+  activeMountToken += 1;
   clearTimersAndLocks();
   if (activeHistoryWidget) {
     activeHistoryWidget.destroy();
