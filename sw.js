@@ -2,7 +2,7 @@
  * Service Worker racine unique pour Sport Hub (stratifié en 2 paliers).
  */
 
-const CACHE_VERSION = "sport-hub-v17";
+const CACHE_VERSION = "sport-hub-v18";
 
 const TIER0_ASSETS = [
   "./",
@@ -20,9 +20,7 @@ const TIER0_ASSETS = [
   "./shared/dom.js",
   "./shared/driveSync.js",
   "./shared/ecosystemLedger.js",
-  "./shared/errorGuard.js",
   "./shared/hubBridge.js",
-  "./shared/intervalsApi.js",
   "./shared/migration.js",
   "./shared/sessionPlayer.js",
   "./shared/vault.js",
@@ -165,6 +163,8 @@ const TIER1_ASSETS = [
   "./modules/seances/webstrength/view.js",
   "./shared/adaptationEngine.js",
   "./shared/chartCanvas.js",
+  "./shared/errorGuard.js",
+  "./shared/intervalsApi.js",
   "./shared/outbox.js",
 ];
 
@@ -223,6 +223,8 @@ self.addEventListener("activate", (event) => {
   );
 });
 
+const STATIC_MEDIA_EXT_RE = /\.(?:svg|png|jpe?g|webp|gif|ico|woff2?)$/i;
+
 self.addEventListener("fetch", (event) => {
   const { request } = event;
   if (request.method !== "GET") {
@@ -234,22 +236,48 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  event.respondWith(
-    caches.match(request).then((cached) => {
-      const networkFetch = fetch(request)
-        .then((response) => {
-          if (response && response.ok && response.type === "basic") {
-            const clone = response.clone();
-            caches
-              .open(CACHE_VERSION)
-              .then((cache) => cache.put(request, clone))
-              .catch(() => {});
-          }
-          return response;
-        })
-        .catch(() => cached);
+  // Ne jamais cacher les appels API dynamiques SportCore
+  if (url.pathname.startsWith("/api/")) {
+    return;
+  }
 
-      return cached || networkFetch;
-    })
+  const isHeavyStaticAsset = STATIC_MEDIA_EXT_RE.test(url.pathname);
+
+  if (isHeavyStaticAsset) {
+    // Assets lourds / SVG : Cache-First avec rafraîchissement opportuniste
+    event.respondWith(
+      caches.match(request).then((cached) => {
+        const networkFetch = fetch(request)
+          .then((response) => {
+            if (response && response.ok && response.type === "basic") {
+              const clone = response.clone();
+              caches
+                .open(CACHE_VERSION)
+                .then((cache) => cache.put(request, clone))
+                .catch(() => {});
+            }
+            return response;
+          })
+          .catch(() => cached);
+        return cached || networkFetch;
+      })
+    );
+    return;
+  }
+
+  // Fichiers applicatifs locaux (HTML, JS, CSS, JSON) : Network-First avec repli Cache
+  event.respondWith(
+    fetch(request)
+      .then((response) => {
+        if (response && response.ok && response.type === "basic") {
+          const clone = response.clone();
+          caches
+            .open(CACHE_VERSION)
+            .then((cache) => cache.put(request, clone))
+            .catch(() => {});
+        }
+        return response;
+      })
+      .catch(() => caches.match(request))
   );
 });

@@ -14,6 +14,7 @@ import { loadVault } from "./vault.js";
 
 export const DATA_MODES = Object.freeze({
   LIVE_PC: "LIVE_PC",
+  TOKEN_REQUIRED: "TOKEN_REQUIRED",
   DRIVE_SNAPSHOT: "DRIVE_SNAPSHOT",
   OFFLINE_CACHE: "OFFLINE_CACHE",
 });
@@ -24,9 +25,29 @@ export const DEFAULT_API_TIMEOUT_MS = 8000;
 export const DRIVE_BUNDLE_SNAPSHOT_KEY = "sport_hub_bundle_v1";
 export const SNAPSHOT_RECORD_ID = "sport_hub_bundle_v1";
 
-function normalizeBaseUrl(raw) {
+/**
+ * Résout l'URL SportCore par défaut : utilise `window.location.origin` si servi localement
+ * (`127.0.0.1`, `localhost`, `::1`), sinon `DEFAULT_SPORT_CORE_URL`.
+ * @param {string} [raw=""]
+ */
+export function resolveSportCoreUrl(raw = "") {
   const cleaned = typeof raw === "string" ? raw.trim().replace(/\/+$/, "") : "";
-  return cleaned || DEFAULT_SPORT_CORE_URL;
+  if (cleaned) return cleaned;
+  if (typeof window !== "undefined" && window.location) {
+    const host = String(window.location.hostname || "").toLowerCase();
+    const proto = String(window.location.protocol || "").toLowerCase();
+    if (
+      (proto === "http:" || proto === "https:") &&
+      (host === "127.0.0.1" || host === "localhost" || host === "::1" || host === "[::1]")
+    ) {
+      return String(window.location.origin || "").replace(/\/+$/, "") || DEFAULT_SPORT_CORE_URL;
+    }
+  }
+  return DEFAULT_SPORT_CORE_URL;
+}
+
+function normalizeBaseUrl(raw) {
+  return resolveSportCoreUrl(raw);
 }
 
 function generateEventUuid() {
@@ -98,8 +119,8 @@ export function createDataClient({
     return fetchedAt;
   }
 
-  async function probeLiveApi(baseUrl, token) {
-    if (typeof fetchImpl !== "function" || !token) return false;
+  async function probeLiveApi(baseUrl) {
+    if (typeof fetchImpl !== "function") return false;
     try {
       const resp = await fetchWithTimeout(
         fetchImpl,
@@ -195,41 +216,49 @@ export function createDataClient({
     const baseUrl = normalizeBaseUrl(vault.sportCoreUrl);
     const token = String(vault.sportCoreToken ?? "").trim();
 
-    // 1. Mode LIVE_PC (API locale 127.0.0.1:8091 ou Tailscale https://*.ts.net)
-    if (await probeLiveApi(baseUrl, token)) {
-      try {
-        const bootResp = await fetchWithTimeout(
-          fetchImpl,
-          `${baseUrl}/api/v1/bootstrap`,
-          {
-            method: "GET",
-            headers: {
-              Accept: "application/json",
-              "X-SportCore-Token": token,
+    // 1. Mode LIVE_PC (API locale 127.0.0.1:8091 / window.location.origin ou Tailscale https://*.ts.net)
+    let pcAuthRequired = false;
+    if (await probeLiveApi(baseUrl)) {
+      if (!token) {
+        pcAuthRequired = true;
+      } else {
+        try {
+          const bootResp = await fetchWithTimeout(
+            fetchImpl,
+            `${baseUrl}/api/v1/bootstrap`,
+            {
+              method: "GET",
+              headers: {
+                Accept: "application/json",
+                "X-SportCore-Token": token,
+              },
             },
-          },
-          DEFAULT_API_TIMEOUT_MS
-        );
-        if (bootResp.ok) {
-          const bundle = await bootResp.json();
-          const fetchedAt = await saveBootstrapCache(bundle, DATA_MODES.LIVE_PC);
-          let flushedCount = 0;
-          try {
-            const flushRes = await flushUnifiedOutbox({ vaultOverride: vault });
-            flushedCount = flushRes.flushed;
-          } catch {
-            // L'outbox sera rejouée au prochain cycle
+            DEFAULT_API_TIMEOUT_MS
+          );
+          if (bootResp.ok) {
+            const bundle = await bootResp.json();
+            const fetchedAt = await saveBootstrapCache(bundle, DATA_MODES.LIVE_PC);
+            let flushedCount = 0;
+            try {
+              const flushRes = await flushUnifiedOutbox({ vaultOverride: vault });
+              flushedCount = flushRes.flushed;
+            } catch {
+              // L'outbox sera rejouée au prochain cycle
+            }
+            return {
+              mode: DATA_MODES.LIVE_PC,
+              bundle,
+              fetchedAt,
+              flushedCount,
+              error: null,
+            };
           }
-          return {
-            mode: DATA_MODES.LIVE_PC,
-            bundle,
-            fetchedAt,
-            flushedCount,
-            error: null,
-          };
+          if (bootResp.status === 401 || bootResp.status === 403) {
+            pcAuthRequired = true;
+          }
+        } catch {
+          // Bascule transparente vers DRIVE_SNAPSHOT
         }
-      } catch {
-        // Bascule transparente vers DRIVE_SNAPSHOT
       }
     }
 
@@ -261,14 +290,14 @@ export function createDataClient({
       }
     }
 
-    // 3. Mode OFFLINE_CACHE (dernier snapshot valide dans sport_hub_db_v2)
+    // 3. Mode TOKEN_REQUIRED (PC joignable mais token manquant/invalide) ou OFFLINE_CACHE
     const cached = await getCachedBootstrapBundle();
     return {
-      mode: DATA_MODES.OFFLINE_CACHE,
+      mode: pcAuthRequired ? DATA_MODES.TOKEN_REQUIRED : DATA_MODES.OFFLINE_CACHE,
       bundle: cached?.bundle ?? null,
       fetchedAt: cached?.fetchedAt ?? null,
       flushedCount: 0,
-      error: null,
+      error: pcAuthRequired ? "token_required" : null,
     };
   }
 

@@ -197,8 +197,8 @@ describe("sw.js & garde-fous Qualité/Sécurité", () => {
     assert.match(swSource, /caches\.delete\s*\(/);
   });
 
-  it("utilise CACHE_VERSION sport-hub-v17 stratifié en 2 paliers (< 260 Ko Palier 0) et couvre 100 % des assets runtime", () => {
-    assert.match(swSource, /const\s+CACHE_VERSION\s*=\s*"sport-hub-v17"\s*;/);
+  it("utilise CACHE_VERSION sport-hub-v18 stratifié en 2 paliers (< 260 Ko Palier 0) et couvre 100 % des assets runtime", () => {
+    assert.match(swSource, /const\s+CACHE_VERSION\s*=\s*"sport-hub-v18"\s*;/);
     const t0Match = swSource.match(/const\s+TIER0_ASSETS\s*=\s*\[([\s\S]*?)\];/);
     const t1Match = swSource.match(/const\s+TIER1_ASSETS\s*=\s*\[([\s\S]*?)\];/);
     assert.ok(t0Match, "TIER0_ASSETS introuvable dans sw.js");
@@ -1864,3 +1864,73 @@ describe("Lot 6b — Layout PC/Mobile, Finition Pro & Cockpit SNAPSHOT_UPDATED",
     bridge.close();
   });
 });
+
+describe("Lot 6c — Token PC requis, WebStrength SVG, WebMental titres FR, Telemetry seuils réels & SW Network-First", () => {
+  it("détecte TOKEN_REQUIRED quand /api/v1/health = 200 mais token absent ou /bootstrap = 401", async () => {
+    const map = new Map();
+    const store = {
+      getItem: (k) => (map.has(k) ? map.get(k) : null),
+      setItem: (k, v) => map.set(k, String(v)),
+      removeItem: (k) => map.delete(k),
+    };
+    const vaultApi = createVault();
+    vaultApi.saveVault({ sportCoreUrl: "http://127.0.0.1:8091", sportCoreToken: "" }, store);
+    const db = createSportHubDb({ preferIndexedDb: false });
+    const fakeFetch = async (url) => {
+      if (String(url).endsWith("/api/v1/health")) {
+        return { ok: true, status: 200, json: async () => ({ status: "ok", db_exists: true }) };
+      }
+      return { ok: false, status: 401, json: async () => ({ detail: "unauthorized" }) };
+    };
+    const client = createDataClient({ db, storageImpl: store, fetchImpl: fakeFetch });
+    const res = await client.syncDataSource();
+    assert.equal(res.mode, DATA_MODES.TOKEN_REQUIRED);
+  });
+
+  it("WebMental affiche les vrais titres FR du catalogue (0 ID snake_case brut)", async () => {
+    const doc = createMinimalDocument();
+    const host = doc.createElement("div");
+    await webmentalView.mount(host, { doc });
+    const text = host.textContent || "";
+    assert.ok(text.includes("Amorçage PETTLEP"), "Titre FR attendu absent dans WebMental");
+    assert.equal(/\bpre_comp_pettlep_\w+|\bin_crisis_\w+|\bcns_decomp_\w+/.test(text), false, `ID snake_case brut trouvé: ${text}`);
+    webmentalView.unmount();
+  });
+
+  it("PhysioPulse Telemetry n'affiche jamais de seuils inventés (230/285/305/350) quand le bootstrap est vide", async () => {
+    const doc = createMinimalDocument();
+    const host = doc.createElement("div");
+    await physioView.mount(host, {
+      doc,
+      getBundle: () => null,
+      getDataMode: () => DATA_MODES.OFFLINE_CACHE,
+    });
+    const text = host.textContent || "";
+    assert.equal(text.includes("230 W"), false);
+    assert.equal(text.includes("285 W"), false);
+    assert.equal(text.includes("305 W"), false);
+    assert.equal(text.includes("350 W"), false);
+    assert.ok(text.includes("—"));
+    physioView.unmount();
+  });
+
+  it("WebStrength résout les vrais fichiers SVG assets/exos/*.svg présents sur disque", async () => {
+    const doc = createMinimalDocument();
+    const host = doc.createElement("div");
+    await webstrengthView.mount(host, { doc });
+    const imgs = [];
+    const walk = (n) => {
+      if (n.tagName === "IMG") imgs.push(n);
+      for (const c of n.children || []) walk(c);
+    };
+    walk(host);
+    assert.ok(imgs.length >= 1, "Aucune image SVG trouvée dans WebStrength");
+    for (const img of imgs) {
+      const src = String(img.getAttribute("src") || "");
+      assert.ok(src.includes("modules/seances/webstrength/assets/exos/"), `Chemin SVG inattendu: ${src}`);
+      assert.ok(existsRel(src), `Fichier SVG inexistant sur disque: ${src}`);
+    }
+    webstrengthView.unmount();
+  });
+});
+

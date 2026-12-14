@@ -20,7 +20,14 @@ let activeContainer = null;
 /** @type {(() => void) | null} */
 let unsubscribePlayer = null;
 
+const FALLBACK_EXO_ICON = "./modules/seances/webstrength/icon.svg";
+
 function resolveExerciseSvgPath(ex) {
+  const rawGuidePath = typeof ex?.guide?.svg_path === "string" ? ex.guide.svg_path.trim() : "";
+  if (rawGuidePath) {
+    const clean = rawGuidePath.replace(/^\.?\//, "");
+    return `./modules/seances/webstrength/${clean}`;
+  }
   if (typeof ex?.svgPath === "string" && ex.svgPath.trim()) {
     const clean = ex.svgPath.replace(/^\.?\//, "");
     return `./modules/seances/webstrength/${clean}`;
@@ -28,7 +35,7 @@ function resolveExerciseSvgPath(ex) {
   if (typeof ex?.id === "string" && /^[a-z0-9_-]+$/i.test(ex.id)) {
     return `./modules/seances/webstrength/assets/exos/${ex.id}.svg`;
   }
-  return "./modules/seances/webstrength/icon.svg";
+  return FALLBACK_EXO_ICON;
 }
 
 function isKboxOrHeavy(ex) {
@@ -113,6 +120,14 @@ export async function mount(container, ctx = {}) {
               src: resolveExerciseSvgPath(ex),
               alt: ex.name || ex.id,
               loading: "lazy",
+              decoding: "async",
+              onError: (ev) => {
+                const img = /** @type {HTMLImageElement | null} */ (ev?.currentTarget || null);
+                if (img && img.dataset?.fallbackApplied !== "1") {
+                  if (img.dataset) img.dataset.fallbackApplied = "1";
+                  img.src = FALLBACK_EXO_ICON;
+                }
+              },
             }),
             h(
               "div",

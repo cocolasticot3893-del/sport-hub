@@ -10,7 +10,7 @@
 
 import { clearEl, h } from "../../../shared/dom.js";
 import { getSportHubDb } from "../../../shared/db.js";
-import { DATA_MODES } from "../../../shared/dataClient.js";
+import { DATA_MODES, resolveSportCoreUrl } from "../../../shared/dataClient.js";
 import { requestAiCoach, validateAgainstResponseSchema } from "../../../shared/aiCoach.js";
 import { getActiveInterferenceLocks, readEcosystemLedger } from "../../../shared/ecosystemLedger.js";
 import { loadVault } from "../../../shared/vault.js";
@@ -58,14 +58,20 @@ export const COACH_ADAPTATION_SCHEMA = Object.freeze({
   },
 });
 
+function extractNumOrNull(raw) {
+  const n = Number(raw);
+  return raw != null && raw !== "" && Number.isFinite(n) && n > 0 ? Math.round(n) : null;
+}
+
 function resolveThresholdsFromBundle(bundle) {
   const th = bundle?.context_metrics?.thresholds || {};
+  const wPrimeRaw = th?.w_prime_kj?.value ?? (th?.w_prime_j?.value != null ? Number(th.w_prime_j.value) / 1000 : null);
   return {
-    eftp: Number(th?.eftp_watts?.value ?? th?.ftp_watts?.value ?? 300),
-    sv1: Number(th?.sv1_watts?.value ?? 225),
-    sv2: Number(th?.sv2_watts?.value ?? 275),
-    cp: Number(th?.cp_watts?.value ?? 295),
-    wPrimeKj: Number(th?.w_prime_kj?.value ?? 18),
+    eftp: extractNumOrNull(th?.eftp_watts?.value ?? th?.ftp_watts?.value ?? th?.eftp_w ?? th?.ftp_w),
+    sv1: extractNumOrNull(th?.sv1_watts?.value ?? th?.sv1_w),
+    sv2: extractNumOrNull(th?.sv2_watts?.value ?? th?.sv2_w),
+    cp: extractNumOrNull(th?.cp_watts?.value ?? th?.cp_w),
+    wPrimeKj: wPrimeRaw != null && Number.isFinite(Number(wPrimeRaw)) ? Math.round(Number(wPrimeRaw) * 10) / 10 : null,
   };
 }
 
@@ -87,7 +93,7 @@ export function buildCompactCoachContextPack(bundle, ledger) {
 
 async function sportCoreApi(path, { method = "GET", body = undefined, storageImpl = null } = {}) {
   const vault = loadVault(storageImpl);
-  const baseUrl = String(vault.sportCoreUrl || "http://127.0.0.1:8091").replace(/\/+$/, "");
+  const baseUrl = resolveSportCoreUrl(vault.sportCoreUrl);
   const token = String(vault.sportCoreToken || "").trim();
   if (!token || typeof globalThis.fetch !== "function") return null;
   const headers = { Accept: "application/json", "X-SportCore-Token": token };
@@ -440,10 +446,10 @@ export async function mount(container, ctx = {}) {
         "div",
         { __doc: doc, className: "native-kpi-row" },
         ...[
-          ["eFTP", `${thresholds.eftp} W`],
-          ["SV1 / SV2", `${thresholds.sv1} / ${thresholds.sv2} W`],
-          ["CP / W'", `${thresholds.cp} W · ${thresholds.wPrimeKj} kJ`],
-          ["Readiness", `${ledger.readinessFlags.sna || "—"} / ${ledger.readinessFlags.snc || "—"} / ${ledger.readinessFlags.tendon || "—"}`],
+          ["eFTP", thresholds.eftp != null ? `${thresholds.eftp} W` : "—"],
+          ["SV1 / SV2", `${thresholds.sv1 != null ? `${thresholds.sv1} W` : "—"} / ${thresholds.sv2 != null ? `${thresholds.sv2} W` : "—"}`],
+          ["CP / W'", `${thresholds.cp != null ? `${thresholds.cp} W` : "—"} · ${thresholds.wPrimeKj != null ? `${thresholds.wPrimeKj} kJ` : "—"}`],
+          ["Readiness", `${ledger?.readinessFlags?.sna || "—"} / ${ledger?.readinessFlags?.snc || "—"} / ${ledger?.readinessFlags?.tendon || "—"}`],
         ].map(([l, v]) =>
           h(
             "div",

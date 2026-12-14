@@ -7,7 +7,7 @@
 
 import { clearEl, h } from "../../../shared/dom.js";
 import { formatPlayerClock, getSessionPlayer, PLAYER_STATUS } from "../../../shared/sessionPlayer.js";
-import { PROTOCOLS } from "./catalog.js";
+import { JITAI_CONTEXTS, PROTOCOLS } from "./catalog.js";
 import { buildPettlepScript, selectJitaiProtocol } from "./engine.js";
 import { generateBetTrial } from "./betEngine.js";
 
@@ -15,6 +15,23 @@ import { generateBetTrial } from "./betEngine.js";
 let activeContainer = null;
 /** @type {(() => void) | null} */
 let unsubscribePlayer = null;
+
+function getProtocolTitle(proto) {
+  return String(proto?.title || proto?.name || proto?.id || "Protocole Mental");
+}
+
+function formatProtocolDuration(proto) {
+  const sec = Number(proto?.durationSec ?? (proto?.durationMin ?? 5) * 60);
+  if (!Number.isFinite(sec) || sec <= 0) return "5 min";
+  if (sec < 60) return `${Math.round(sec)} s`;
+  const mins = Math.round(sec / 60);
+  return `${mins} min`;
+}
+
+function getProtocolCategory(proto) {
+  const ctxInfo = proto?.context && JITAI_CONTEXTS ? JITAI_CONTEXTS[proto.context] : null;
+  return String(ctxInfo?.label || proto?.category || proto?.framework || "Mental");
+}
 
 function buildMentalPhases(protocol) {
   const rawSteps = Array.isArray(protocol?.steps) ? protocol.steps : [];
@@ -27,9 +44,9 @@ function buildMentalPhases(protocol) {
       cue: s.cue || s.instruction || "",
     }));
   }
-  const totalSec = Math.max(60, Math.round(Number(protocol?.durationMin ?? 5) * 60));
+  const totalSec = Math.max(30, Math.round(Number(protocol?.durationSec ?? (protocol?.durationMin ?? 5) * 60)));
   return [
-    { id: "focus", label: protocol?.name || "Protocole Mental", kind: "work", durationSec: totalSec, cue: "Ancrage respiratoire et attention" },
+    { id: "focus", label: getProtocolTitle(protocol), kind: "work", durationSec: totalSec, cue: "Ancrage respiratoire et attention" },
   ];
 }
 
@@ -58,7 +75,7 @@ export async function mount(container, ctx = {}) {
           event_type: "mental_session_completed",
           payload: {
             protocol_id: protocol?.id ?? "mental",
-            name: protocol?.name ?? "WebMental",
+            name: getProtocolTitle(protocol),
             duration_s: Math.round(durationSec),
             hr_bpm: bleSnap?.hrBpm ?? null,
             rmssd_ms: bleSnap?.rmssdMs ?? null,
@@ -69,7 +86,7 @@ export async function mount(container, ctx = {}) {
       }
     }
     feedbackEl.dataset.tone = "ok";
-    feedbackEl.textContent = `Protocole « ${protocol?.name || "WebMental"} » enregistré.`;
+    feedbackEl.textContent = `Protocole « ${getProtocolTitle(protocol)} » enregistré.`;
     ctx.onReadinessUpdated?.();
   }
 
@@ -81,8 +98,8 @@ export async function mount(container, ctx = {}) {
         h(
           "article",
           { __doc: doc, className: `seance-card${active ? " is-active" : ""}` },
-          h("strong", { __doc: doc }, proto.name || proto.id),
-          h("span", { __doc: doc, className: "native-kpi-label" }, `${proto.durationMin ?? 5} min · ${proto.category || "Mental"}`),
+          h("strong", { __doc: doc }, getProtocolTitle(proto)),
+          h("span", { __doc: doc, className: "native-kpi-label" }, `${formatProtocolDuration(proto)} · ${getProtocolCategory(proto)}`),
           h(
             "button",
             {
@@ -106,7 +123,7 @@ export async function mount(container, ctx = {}) {
     if (!proto) return;
     player.start({
       moduleId: "webmental",
-      title: `WebMental — ${proto.name || proto.id}`,
+      title: `WebMental — ${getProtocolTitle(proto)}`,
       phases: buildMentalPhases(proto),
       audioEnabled: true,
       meta: { protocolId: proto.id },
@@ -121,7 +138,7 @@ export async function mount(container, ctx = {}) {
         selectedId = rec.protocol.id;
         renderProtocols();
         feedbackEl.dataset.tone = "ok";
-        feedbackEl.textContent = `JITAI recommande : ${rec.protocol.name || rec.protocol.id}.`;
+        feedbackEl.textContent = `JITAI recommande : ${getProtocolTitle(rec.protocol)}.`;
       }
       const script = buildPettlepScript?.({ context: "CLIMB", cue: "Cadence fluide" });
       if (script?.summary || typeof script === "string") {

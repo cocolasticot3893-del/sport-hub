@@ -10,7 +10,7 @@
 
 import { clearEl, h } from "../../../shared/dom.js";
 import { mountLineChart } from "../../../shared/chartCanvas.js";
-import { DATA_MODES } from "../../../shared/dataClient.js";
+import { DATA_MODES, resolveSportCoreUrl } from "../../../shared/dataClient.js";
 import { fetchActivities } from "../../../shared/intervalsApi.js";
 import { requestAiCoach } from "../../../shared/aiCoach.js";
 import { getSportHubDb } from "../../../shared/db.js";
@@ -38,9 +38,22 @@ export function parseDebriefDeepLink(search = "") {
   };
 }
 
+function extractThresholdNumber(thresholds, keys) {
+  if (!thresholds || typeof thresholds !== "object") return null;
+  for (const key of keys) {
+    const entry = thresholds[key];
+    const raw = entry && typeof entry === "object" ? entry.value : entry;
+    const num = Number(raw);
+    if (raw != null && raw !== "" && Number.isFinite(num) && num > 0) {
+      return Math.round(num);
+    }
+  }
+  return null;
+}
+
 async function fetchSportCoreJson(path, storageImpl = null) {
   const vault = loadVault(storageImpl);
-  const baseUrl = String(vault.sportCoreUrl || "http://127.0.0.1:8091").replace(/\/+$/, "");
+  const baseUrl = resolveSportCoreUrl(vault.sportCoreUrl);
   const token = String(vault.sportCoreToken || "").trim();
   if (!token || typeof globalThis.fetch !== "function") return null;
   const resp = await globalThis.fetch(`${baseUrl}${path}`, {
@@ -106,17 +119,17 @@ export async function mount(container, ctx = {}) {
     clearEl(bodyHost);
 
     const thresholds = bundle?.context_metrics?.thresholds || {};
-    const sv1 = Number(thresholds?.sv1_watts?.value ?? 230);
-    const sv2 = Number(thresholds?.sv2_watts?.value ?? 285);
-    const eftp = Number(thresholds?.eftp_watts?.value ?? 305);
+    const eftp = extractThresholdNumber(thresholds, ["eftp_watts", "eftp_w", "ftp_watts", "ftp_w"]);
+    const sv1 = extractThresholdNumber(thresholds, ["sv1_watts", "sv1_w"]);
+    const sv2 = extractThresholdNumber(thresholds, ["sv2_watts", "sv2_w"]);
 
     const kpiRow = h(
       "div",
       { __doc: doc, className: "native-kpi-row" },
       ...[
-        ["eFTP", Number.isFinite(eftp) ? `${eftp} W` : "—"],
-        ["SV1", Number.isFinite(sv1) ? `${sv1} W` : "—"],
-        ["SV2", Number.isFinite(sv2) ? `${sv2} W` : "—"],
+        ["eFTP", eftp != null ? `${eftp} W` : "—"],
+        ["SV1", sv1 != null ? `${sv1} W` : "—"],
+        ["SV2", sv2 != null ? `${sv2} W` : "—"],
         ["Mode Données", isLivePc ? "🟢 LIVE_PC (DuckDB)" : "🟡 Snapshot / Intervals"],
       ].map(([label, val]) =>
         h(
@@ -144,7 +157,13 @@ export async function mount(container, ctx = {}) {
     if (isLivePc) {
       try {
         const res = await fetchSportCoreJson("/api/v1/activities?limit=15", storage);
-        activities = Array.isArray(res?.activities) ? res.activities : Array.isArray(res) ? res : [];
+        activities = Array.isArray(res?.items)
+          ? res.items
+          : Array.isArray(res?.activities)
+            ? res.activities
+            : Array.isArray(res)
+              ? res
+              : [];
       } catch {
         activities = [];
       }
@@ -156,25 +175,32 @@ export async function mount(container, ctx = {}) {
       if (!isLivePc || !actId) return;
       try {
         const s = await fetchSportCoreJson(`/api/v1/activities/${encodeURIComponent(actId)}/streams`, storage);
+        const src = s?.series && typeof s.series === "object" ? s.series : s || {};
         const series = [];
-        if (Array.isArray(s?.watts)) series.push({ label: "Puissance", unit: "W", color: "#E56B4E", data: s.watts });
-        if (Array.isArray(s?.heartrate)) series.push({ label: "FC", unit: "bpm", color: "#5FA8EE", data: s.heartrate });
-        if (Array.isArray(s?.dev_ve)) series.push({ label: "VE TymeWear", unit: "L/min", color: "#34D399", data: s.dev_ve });
-        if (Array.isArray(s?.dev_core_temp)) series.push({ label: "CORE Temp", unit: "°C", color: "#F59E0B", data: s.dev_core_temp });
+        if (Array.isArray(src.watts)) series.push({ label: "Puissance", unit: "W", color: "#E56B4E", data: src.watts });
+        const hrSeries = Array.isArray(src.hr) ? src.hr : Array.isArray(src.heartrate) ? src.heartrate : null;
+        if (hrSeries) series.push({ label: "FC", unit: "bpm", color: "#5FA8EE", data: hrSeries });
+        if (Array.isArray(src.dev_ve)) series.push({ label: "VE TymeWear", unit: "L/min", color: "#34D399", data: src.dev_ve });
+        if (Array.isArray(src.dev_core_temp)) series.push({ label: "CORE Temp", unit: "°C", color: "#F59E0B", data: src.dev_core_temp });
         if (series.length > 0) {
           destroyCharts();
+          const bands =
+            sv1 != null && sv2 != null
+              ? [{ yMin: sv1, yMax: sv2, color: "rgba(95, 168, 238, 0.12)", label: `Zone SV1–SV2 (${sv1}–${sv2} W)` }]
+              : [];
           activeCharts.push(
             mountLineChart(chartHost, {
               doc,
               series,
-              bands: [
-                { yMin: sv1, yMax: sv2, color: "rgba(95, 168, 238, 0.12)", label: `Zone SV1–SV2 (${sv1}–${sv2} W)` },
-              ],
+              bands,
               formatX: (sec) => `${Math.floor(sec / 60)}m`,
             })
           );
           feedbackEl.dataset.tone = "ok";
           feedbackEl.textContent = `Streams 1 Hz chargés (activité ${actId}, décimation LTTB <= 600 pts).`;
+        } else {
+          feedbackEl.dataset.tone = "warn";
+          feedbackEl.textContent = `Aucun stream Parquet 1 Hz disponible pour l'activité ${actId}.`;
         }
       } catch {
         feedbackEl.dataset.tone = "error";
@@ -375,8 +401,8 @@ export async function mount(container, ctx = {}) {
     );
 
     try {
-      const data = await fetchSportCoreJson("/api/v1/pedaling/rides", storage);
-      const rides = Array.isArray(data?.rides) ? data.rides : Array.isArray(data) ? data : [];
+      const data = await fetchSportCoreJson("/api/v1/pedaling/analysis", storage);
+      const rides = Array.isArray(data?.rides) ? data.rides : Array.isArray(data?.items) ? data.items : Array.isArray(data) ? data : [];
       if (rides.length === 0) {
         listEl.appendChild(h("li", { __doc: doc, className: "native-empty" }, "Aucune sortie PedalLab disponible."));
         return;
@@ -393,7 +419,7 @@ export async function mount(container, ctx = {}) {
         );
       }
     } catch {
-      listEl.appendChild(h("li", { __doc: doc, className: "native-empty" }, "Endpoint /api/v1/pedaling/rides indisponible."));
+      listEl.appendChild(h("li", { __doc: doc, className: "native-empty" }, "Endpoint /api/v1/pedaling/analysis indisponible."));
     }
   }
 

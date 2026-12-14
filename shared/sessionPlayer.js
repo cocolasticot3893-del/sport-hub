@@ -627,11 +627,67 @@ export function createSessionPlayer({
   function mountMiniBar(hostEl, { onOpenModule = null, doc = undefined } = {}) {
     if (!hostEl) return () => {};
 
+    let latestSnap = getState();
+    const clockEl = h("span", { __doc: doc, className: "session-minibar-clock" }, "00:00");
+    const titleEl = h("strong", { __doc: doc, className: "session-minibar-title" }, "");
+    const phaseEl = h("span", { __doc: doc, className: "session-minibar-phase" }, "");
+    const toggleBtn = h(
+      "button",
+      {
+        __doc: doc,
+        type: "button",
+        className: "btn btn-sm",
+        onClick: () => (latestSnap.status === PLAYER_STATUS.RUNNING ? pause() : resume()),
+      },
+      "⏸ Pause"
+    );
+    const openBtn = h(
+      "button",
+      {
+        __doc: doc,
+        type: "button",
+        className: "btn btn-sm btn-primary",
+        onClick: () => {
+          if (latestSnap.moduleId && typeof onOpenModule === "function") {
+            onOpenModule(latestSnap.moduleId);
+          }
+        },
+      },
+      "Ouvrir"
+    );
+    const stopBtn = h(
+      "button",
+      {
+        __doc: doc,
+        type: "button",
+        className: "btn btn-sm btn-ghost",
+        "aria-label": "Arrêter la séance",
+        onClick: () => stop(),
+      },
+      "■ Stop"
+    );
+
+    const bar = h(
+      "div",
+      { __doc: doc, className: "session-minibar-inner", role: "region", "aria-label": "Séance active" },
+      h(
+        "div",
+        { __doc: doc, className: "session-minibar-info" },
+        clockEl,
+        h("div", { __doc: doc, className: "session-minibar-meta" }, titleEl, phaseEl)
+      ),
+      h("div", { __doc: doc, className: "session-minibar-actions" }, toggleBtn, openBtn, stopBtn)
+    );
+
+    clearEl(hostEl);
+    hostEl.appendChild(bar);
+    hostEl.hidden = true;
+
     const renderBar = (snap) => {
+      latestSnap = snap;
       const visible =
         snap.status === PLAYER_STATUS.RUNNING || snap.status === PLAYER_STATUS.PAUSED;
       hostEl.hidden = !visible;
-      clearEl(hostEl);
       if (!visible) return;
 
       const phaseLabel = snap.currentPhase ? snap.currentPhase.label : snap.title;
@@ -641,63 +697,11 @@ export function createSessionPlayer({
         ? ` · SpO2 ${snap.ble.spo2}%`
         : "";
 
-      const bar = h(
-        "div",
-        { __doc: doc, className: "session-minibar-inner", role: "region", "aria-label": "Séance active" },
-        h(
-          "div",
-          { __doc: doc, className: "session-minibar-info" },
-          h("span", { __doc: doc, className: "session-minibar-clock" }, formatPlayerClock(snap.phaseRemainingSec)),
-          h(
-            "div",
-            { __doc: doc, className: "session-minibar-meta" },
-            h("strong", { __doc: doc, className: "session-minibar-title" }, snap.title),
-            h(
-              "span",
-              { __doc: doc, className: "session-minibar-phase" },
-              `${phaseLabel} (${snap.phaseIndex + 1}/${snap.phaseCount})${bleTag}`
-            )
-          )
-        ),
-        h(
-          "div",
-          { __doc: doc, className: "session-minibar-actions" },
-          h(
-            "button",
-            {
-              __doc: doc,
-              type: "button",
-              className: "btn btn-sm",
-              onClick: () => (snap.status === PLAYER_STATUS.RUNNING ? pause() : resume()),
-            },
-            snap.status === PLAYER_STATUS.RUNNING ? "⏸ Pause" : "▶ Reprendre"
-          ),
-          snap.moduleId && typeof onOpenModule === "function"
-            ? h(
-                "button",
-                {
-                  __doc: doc,
-                  type: "button",
-                  className: "btn btn-sm btn-primary",
-                  onClick: () => onOpenModule(snap.moduleId),
-                },
-                "Ouvrir"
-              )
-            : null,
-          h(
-            "button",
-            {
-              __doc: doc,
-              type: "button",
-              className: "btn btn-sm btn-ghost",
-              "aria-label": "Arrêter la séance",
-              onClick: () => stop(),
-            },
-            "■ Stop"
-          )
-        )
-      );
-      hostEl.appendChild(bar);
+      clockEl.textContent = formatPlayerClock(snap.phaseRemainingSec);
+      titleEl.textContent = snap.title || "";
+      phaseEl.textContent = `${phaseLabel} (${snap.phaseIndex + 1}/${snap.phaseCount})${bleTag}`;
+      toggleBtn.textContent = snap.status === PLAYER_STATUS.RUNNING ? "⏸ Pause" : "▶ Reprendre";
+      openBtn.hidden = !(snap.moduleId && typeof onOpenModule === "function");
     };
 
     return subscribe(renderBar);

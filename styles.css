@@ -15,7 +15,7 @@
   --green: #34d399;
   --amber: #f59e0b;
   --red: #f87171;
-  --header-h: 48px;
+  --header-h: 60px;
   --pills-h: 44px;
   --bottom-nav-h: 58px;
   --rail-w: 216px;
@@ -1128,7 +1128,7 @@ body {
 
   .bottom-nav {
     position: fixed;
-    top: var(--header-h);
+    top: calc(var(--header-h) + 1px);
     left: 0;
     right: auto;
     bottom: 0;
@@ -1315,7 +1315,7 @@ html, body {
   position: fixed;
   left: 0;
   right: 0;
-  bottom: calc(var(--bottom-nav-h, 60px) + env(safe-area-inset-bottom, 0px));
+  bottom: calc(var(--bottom-nav-h, 58px) + 1px + env(safe-area-inset-bottom, 0px));
   z-index: 45;
   padding: 8px 14px;
   background: rgba(21, 30, 44, 0.96);

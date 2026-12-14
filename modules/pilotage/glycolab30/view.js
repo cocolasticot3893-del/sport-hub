@@ -10,7 +10,7 @@
 import { clearEl, h } from "../../../shared/dom.js";
 import { mountLineChart } from "../../../shared/chartCanvas.js";
 import { loadGlycoStateAsync, saveGlycoStateWithQuotaGuard } from "../../../shared/db.js";
-import { DATA_MODES } from "../../../shared/dataClient.js";
+import { DATA_MODES, resolveSportCoreUrl } from "../../../shared/dataClient.js";
 import { loadVault } from "../../../shared/vault.js";
 
 /** @type {HTMLElement | null} */
@@ -45,7 +45,7 @@ function classifyBiomarkerStatus(value, refLow, refHigh) {
 
 async function postBloodBiomarkerLive(entry, storageImpl = null) {
   const vault = loadVault(storageImpl);
-  const baseUrl = String(vault.sportCoreUrl || "http://127.0.0.1:8091").replace(/\/+$/, "");
+  const baseUrl = resolveSportCoreUrl(vault.sportCoreUrl);
   const token = String(vault.sportCoreToken || "").trim();
   if (!token || typeof globalThis.fetch !== "function") return null;
   const resp = await globalThis.fetch(`${baseUrl}/api/v1/bio/biomarkers`, {
@@ -92,7 +92,7 @@ function parseLibreCsvText(csvText) {
 
 async function fetchBioBiomarkers(storageImpl = null) {
   const vault = loadVault(storageImpl);
-  const baseUrl = String(vault.sportCoreUrl || "http://127.0.0.1:8091").replace(/\/+$/, "");
+  const baseUrl = resolveSportCoreUrl(vault.sportCoreUrl);
   const token = String(vault.sportCoreToken || "").trim();
   if (!token || typeof globalThis.fetch !== "function") return null;
   const resp = await globalThis.fetch(`${baseUrl}/api/v1/bio`, {

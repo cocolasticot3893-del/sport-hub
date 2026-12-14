@@ -393,6 +393,9 @@ function updateDataSourcePill() {
   if (mode === DATA_MODES.LIVE_PC) {
     desktopTxt = "🟢 Lakehouse PC";
     mobileTxt = "🟢 PC";
+  } else if (mode === DATA_MODES.TOKEN_REQUIRED) {
+    desktopTxt = "🔒 Token PC requis";
+    mobileTxt = "🔒 Token";
   } else if (mode === DATA_MODES.DRIVE_SNAPSHOT) {
     desktopTxt = "🟡 Snapshot Mobile";
     mobileTxt = "🟡 Mobile";
@@ -797,23 +800,31 @@ async function mountNativeView(moduleSpecifier, viewId) {
   state.nativeMountSeq += 1;
   const seq = state.nativeMountSeq;
 
-  const mod = await import(moduleSpecifier);
-  if (seq !== state.nativeMountSeq) return;
+  try {
+    const mod = await import(moduleSpecifier);
+    if (seq !== state.nativeMountSeq) return;
 
-  if (state.activeNativeModule && typeof state.activeNativeModule.unmount === "function") {
-    try {
-      state.activeNativeModule.unmount();
-    } catch {
-      // Nettoyage best-effort
+    if (state.activeNativeModule && typeof state.activeNativeModule.unmount === "function") {
+      try {
+        state.activeNativeModule.unmount();
+      } catch {
+        // Nettoyage best-effort
+      }
     }
-  }
-  state.activeNativeModule = mod;
-  els.dashboardView.hidden = true;
-  els.nativeViewHost.hidden = false;
-  els.nativeViewHost.dataset.view = viewId;
+    state.activeNativeModule = mod;
+    els.dashboardView.hidden = true;
+    els.nativeViewHost.hidden = false;
+    els.nativeViewHost.dataset.view = viewId;
 
-  if (typeof mod.mount === "function") {
-    await mod.mount(els.nativeViewHost, buildNativeViewContext());
+    if (typeof mod.mount === "function") {
+      await mod.mount(els.nativeViewHost, buildNativeViewContext());
+    }
+  } catch (err) {
+    console.error(`[SportHub] Erreur chargement/montage vue "${viewId}" (${moduleSpecifier}):`, err);
+    if (seq === state.nativeMountSeq) {
+      renderNativeLoadError(viewId, err);
+    }
+    throw err;
   }
 }
 
@@ -976,14 +987,34 @@ async function refreshLlmModels({ forceRefresh = false, showFeedback = false } =
   }
 }
 
-function openSettingsModal() {
+function openSettingsModal({ focusToken = false, message = "" } = {}) {
   populateVaultForm(loadVault());
   if (els.chkIncludeApiKeys) {
     els.chkIncludeApiKeys.checked = false;
   }
-  els.vaultFeedback.textContent = "";
-  delete els.vaultFeedback.dataset.tone;
+  if (message) {
+    els.vaultFeedback.textContent = message;
+    els.vaultFeedback.dataset.tone = "warn";
+  } else {
+    els.vaultFeedback.textContent = "";
+    delete els.vaultFeedback.dataset.tone;
+  }
   els.settingsBackdrop.hidden = false;
+  if (focusToken && els.vaultForm?.elements?.sportCoreToken) {
+    const tokenInput = els.vaultForm.elements.sportCoreToken;
+    const parentDetails = tokenInput.closest?.("details");
+    if (parentDetails) {
+      parentDetails.open = true;
+    }
+    setTimeout(() => {
+      try {
+        tokenInput.focus();
+        tokenInput.scrollIntoView?.({ block: "center", behavior: "smooth" });
+      } catch {
+        // ignore
+      }
+    }, 50);
+  }
   refreshLlmModels({ forceRefresh: false, showFeedback: false }).catch(() => {});
 }
 
@@ -1088,11 +1119,19 @@ const applyInitialHash = createHashChangeHandler({
 });
 
 function bindEvents() {
-  els.btnOpenSettings.addEventListener("click", openSettingsModal);
+  els.btnOpenSettings.addEventListener("click", () => openSettingsModal());
   els.btnOpenCoachDrawer?.addEventListener("click", () => {
     state.coachDrawer?.toggle();
   });
   els.btnDataSourcePill?.addEventListener("click", () => {
+    if (state.dataMode === DATA_MODES.TOKEN_REQUIRED) {
+      openSettingsModal({
+        focusToken: true,
+        message:
+          "Serveur SportCore PC détecté. Renseignez votre Token SportCore (X-SportCore-Token) puis enregistrez pour activer 🟢 Lakehouse PC.",
+      });
+      return;
+    }
     runDualModeSync().catch(() => {});
   });
   els.btnSyncLakehouse?.addEventListener("click", () => {
