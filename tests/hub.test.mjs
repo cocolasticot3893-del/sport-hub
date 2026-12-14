@@ -197,8 +197,8 @@ describe("sw.js & garde-fous Qualité/Sécurité", () => {
     assert.match(swSource, /caches\.delete\s*\(/);
   });
 
-  it("utilise CACHE_VERSION sport-hub-v15 stratifié en 2 paliers (< 260 Ko Palier 0) et couvre 100 % des assets runtime", () => {
-    assert.match(swSource, /const\s+CACHE_VERSION\s*=\s*"sport-hub-v15"\s*;/);
+  it("utilise CACHE_VERSION sport-hub-v16 stratifié en 2 paliers (< 260 Ko Palier 0) et couvre 100 % des assets runtime", () => {
+    assert.match(swSource, /const\s+CACHE_VERSION\s*=\s*"sport-hub-v16"\s*;/);
     const t0Match = swSource.match(/const\s+TIER0_ASSETS\s*=\s*\[([\s\S]*?)\];/);
     const t1Match = swSource.match(/const\s+TIER1_ASSETS\s*=\s*\[([\s\S]*?)\];/);
     assert.ok(t0Match, "TIER0_ASSETS introuvable dans sw.js");
@@ -481,14 +481,14 @@ describe("shared/ecosystemLedger.js — priorité des sources direct vs estimate
 describe("Couche 1 Readiness — fallback GLOBAL_ATHLETE_VAULT_V1", () => {
   it("préserve les clés locales historiques dans les vues natives Readiness", () => {
     const modules = [
-      { path: "modules/readiness/cmj/view.js", legacyKey: "cmj_telemetry_sessions_v2" },
-      { path: "modules/readiness/handgrip/view.js", legacyKey: "handgrip_hist_v1" },
-      { path: "modules/readiness/neuro-readiness/view.js", legacyKey: "neuro_history" },
-      { path: "modules/readiness/wblt-ankle/view.js", legacyKey: "wblt_logs" },
+      { path: "modules/readiness/cmj/view.js", storageName: "cmj_telemetry_sessions_v2" },
+      { path: "modules/readiness/handgrip/view.js", storageName: "handgrip_hist_v1" },
+      { path: "modules/readiness/neuro-readiness/view.js", storageName: "neuro_history" },
+      { path: "modules/readiness/wblt-ankle/view.js", storageName: "wblt_logs" },
     ];
     for (const mod of modules) {
       const src = readUtf8(mod.path);
-      assert.ok(src.includes(mod.legacyKey), `${mod.path} doit préserver ${mod.legacyKey}`);
+      assert.ok(src.includes(mod.storageName), `${mod.path} doit préserver ${mod.storageName}`);
     }
   });
 });
@@ -1680,5 +1680,100 @@ describe("Lot 5 (Gate C) — Miroir adaptation offline, Coach IA structuré & SW
       { readinessFlags: { sna: "GREEN", snc: "GREEN", tendon: "GREEN" } }
     );
     assert.ok(JSON.stringify(pack).length < 12 * 1024);
+  });
+});
+
+describe("Lot 6 — Intégration E2E des 13 vues SPA + Cockpit, Sync 1-clic & Chart état vide", () => {
+  it("monte et démonte proprement les 13 modules du registre + cockpitView sans erreur ni fuite DOM", async () => {
+    const registry = JSON.parse(readUtf8("config/modules.registry.json"));
+    assert.equal(registry.modules.length, 13);
+
+    const doc = createMinimalDocument();
+    const store = new Map();
+    const storage = {
+      getItem: (k) => (store.has(k) ? store.get(k) : null),
+      setItem: (k, v) => store.set(k, String(v)),
+      removeItem: (k) => store.delete(k),
+    };
+    const player = createSessionPlayer({
+      nowFn: () => 0,
+      rafFn: () => 1,
+      cancelRafFn: () => {},
+      navigatorRef: null,
+    });
+    const fakeBundle = {
+      meta: { as_of: "2026-12-14" },
+      context_metrics: { thresholds: { eftp_watts: { value: 310 }, sv1_watts: { value: 235 }, sv2_watts: { value: 285 } } },
+      cockpit_today: { axes: { sna: { status: "GREEN", hrv_z_28d: 0.3 }, snc: { status: "GREEN" }, tendon: { status: "GREEN" } } },
+      blood_biomarkers: [{ sample_date: "2026-12-10", marker: "Ferritine", value: 88, unit: "ng/mL", ref_low: 50, ref_high: 150 }],
+      adherence_summary: { total: 4, done: 3, partial: 1, missed: 0, planned: 0, adherence_rate_pct: 75 },
+    };
+
+    const allViews = [
+      { id: "cockpit", spec: "../modules/readiness/cockpitView.js" },
+      ...registry.modules.map((m) => ({ id: m.id, spec: `../${m.nativeModule.replace(/^\.\//, "")}` })),
+    ];
+
+    for (const v of allViews) {
+      const mod = await import(v.spec);
+      assert.equal(typeof mod.mount, "function", `${v.id} doit exporter mount()`);
+      assert.equal(typeof mod.unmount, "function", `${v.id} doit exporter unmount()`);
+      const host = doc.createElement("section");
+      await mod.mount(host, {
+        doc,
+        storageImpl: storage,
+        sessionPlayer: player,
+        getBundle: () => fakeBundle,
+        getDataMode: () => DATA_MODES.OFFLINE_CACHE,
+      });
+      assert.ok(host.children.length > 0, `${v.id} doit rendre du DOM natif`);
+      mod.unmount();
+      assert.equal(host.children.length, 0, `${v.id}.unmount() doit vider le conteneur`);
+    }
+    player.stop();
+  });
+
+  it("gère l'état vide de chartCanvas et triggerLakehouseSync (200 + 409)", async () => {
+    const doc = createMinimalDocument();
+    const emptyHost = doc.createElement("div");
+    const emptyChart = mountLineChart(emptyHost, { doc, series: [{ label: "Vide", data: [] }] });
+    assert.ok(emptyHost.textContent.includes("Aucune donnée numérique"));
+    emptyChart.destroy();
+    assert.equal(emptyHost.children.length, 0);
+
+    const store = new Map();
+    const storage = {
+      getItem: (k) => (store.has(k) ? store.get(k) : null),
+      setItem: (k, v) => store.set(k, String(v)),
+      removeItem: (k) => store.delete(k),
+    };
+    storage.setItem(
+      VAULT_KEY,
+      JSON.stringify({ sportCoreUrl: "http://127.0.0.1:8091", sportCoreToken: "tok-test-sync" })
+    );
+
+    const db = createSportHubDb({ idb: null });
+    let nextStatus = 200;
+    const client = createDataClient({
+      db,
+      storageImpl: storage,
+      fetchImpl: async () => ({
+        ok: nextStatus === 200,
+        status: nextStatus,
+        json: async () => ({
+          ok: true,
+          synced_at: "2026-12-14T07:00:00Z",
+          summary: { intervals: "ok" },
+          bootstrap: { meta: { as_of: "2026-12-14" } },
+        }),
+      }),
+    });
+
+    const okRes = await client.triggerLakehouseSync();
+    assert.equal(okRes.ok, true);
+    assert.equal(okRes.bundle.meta.as_of, "2026-12-14");
+
+    nextStatus = 409;
+    await assert.rejects(() => client.triggerLakehouseSync(), /déjà en cours/);
   });
 });

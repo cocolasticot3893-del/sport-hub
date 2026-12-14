@@ -18,6 +18,49 @@ let activeContainer = null;
 /** @type {{ destroy: () => void } | null} */
 let activeChart = null;
 
+const BIOMARKER_PRESETS = Object.freeze([
+  { name: "Ferritine", unit: "ng/mL", refLow: 50, refHigh: 150 },
+  { name: "Vitamine D", unit: "ng/mL", refLow: 30, refHigh: 70 },
+  { name: "Vitamine B12", unit: "pg/mL", refLow: 300, refHigh: 900 },
+  { name: "HbA1c", unit: "%", refLow: 4.5, refHigh: 5.6 },
+  { name: "Hémoglobine", unit: "g/dL", refLow: 13.5, refHigh: 17.5 },
+  { name: "CRP-us", unit: "mg/L", refLow: 0, refHigh: 1.0 },
+  { name: "Cortisol matin", unit: "nmol/L", refLow: 170, refHigh: 540 },
+  { name: "Testostérone", unit: "ng/mL", refLow: 3.5, refHigh: 9.0 },
+  { name: "TSH", unit: "mUI/L", refLow: 0.4, refHigh: 2.5 },
+  { name: "Magnésium érythrocytaire", unit: "mg/L", refLow: 45, refHigh: 65 },
+]);
+
+function classifyBiomarkerStatus(value, refLow, refHigh) {
+  const v = Number(value);
+  if (!Number.isFinite(v)) return { label: "—", cls: "bio-status-badge" };
+  if (refLow != null && Number.isFinite(Number(refLow)) && v < Number(refLow)) {
+    return { label: "BAS", cls: "bio-status-badge bio-status-low" };
+  }
+  if (refHigh != null && Number.isFinite(Number(refHigh)) && v > Number(refHigh)) {
+    return { label: "HAUT", cls: "bio-status-badge bio-status-high" };
+  }
+  return { label: "OPTIMAL", cls: "bio-status-badge bio-status-optimal" };
+}
+
+async function postBloodBiomarkerLive(entry, storageImpl = null) {
+  const vault = loadVault(storageImpl);
+  const baseUrl = String(vault.sportCoreUrl || "http://127.0.0.1:8091").replace(/\/+$/, "");
+  const token = String(vault.sportCoreToken || "").trim();
+  if (!token || typeof globalThis.fetch !== "function") return null;
+  const resp = await globalThis.fetch(`${baseUrl}/api/v1/bio/biomarkers`, {
+    method: "POST",
+    headers: {
+      Accept: "application/json",
+      "Content-Type": "application/json",
+      "X-SportCore-Token": token,
+    },
+    body: JSON.stringify(entry),
+  });
+  if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+  return await resp.json();
+}
+
 function computeCgmStats(readings = []) {
   const vals = readings.map((r) => Number(r?.mgdl ?? r?.value)).filter((n) => Number.isFinite(n) && n > 20 && n < 500);
   if (vals.length === 0) return { count: 0, mean: null, tirPct: null, cvPct: null };
@@ -213,7 +256,7 @@ export async function mount(container, ctx = {}) {
     }
     clearEl(bodyHost);
 
-    let bioRows = Array.isArray(bundle?.blood_biomarkers) ? bundle.blood_biomarkers : [];
+    let bioRows = Array.isArray(bundle?.blood_biomarkers) ? [...bundle.blood_biomarkers] : [];
     if (isLivePc) {
       try {
         const res = await fetchBioBiomarkers(storage);
@@ -225,32 +268,145 @@ export async function mount(container, ctx = {}) {
       }
     }
 
+    const inputDate = /** @type {HTMLInputElement} */ (
+      h("input", { __doc: doc, type: "date", value: new Date().toISOString().slice(0, 10) })
+    );
+    const inputMarker = /** @type {HTMLInputElement} */ (
+      h("input", { __doc: doc, type: "text", placeholder: "Marqueur (ex: Ferritine)" })
+    );
+    const inputVal = /** @type {HTMLInputElement} */ (
+      h("input", { __doc: doc, type: "number", step: "0.01", placeholder: "Valeur" })
+    );
+    const inputUnit = /** @type {HTMLInputElement} */ (
+      h("input", { __doc: doc, type: "text", placeholder: "Unité (ng/mL)" })
+    );
+    const inputLow = /** @type {HTMLInputElement} */ (
+      h("input", { __doc: doc, type: "number", step: "0.01", placeholder: "Ref min" })
+    );
+    const inputHigh = /** @type {HTMLInputElement} */ (
+      h("input", { __doc: doc, type: "number", step: "0.01", placeholder: "Ref max" })
+    );
+
+    const presetBar = h(
+      "div",
+      { __doc: doc, className: "interference-bar" },
+      ...BIOMARKER_PRESETS.map((p) =>
+        h(
+          "button",
+          {
+            __doc: doc,
+            type: "button",
+            className: "btn btn-sm",
+            onClick: () => {
+              inputMarker.value = p.name;
+              inputUnit.value = p.unit;
+              inputLow.value = String(p.refLow);
+              inputHigh.value = String(p.refHigh);
+            },
+          },
+          p.name
+        )
+      )
+    );
+
     const list = h("ul", { __doc: doc, className: "native-history-list" });
-    if (bioRows.length === 0) {
-      list.appendChild(
-        h("li", { __doc: doc, className: "native-empty" }, "Aucun bilan sanguin disponible (connecte SportCore PC ou synchronise un snapshot).")
-      );
-    } else {
-      for (const b of bioRows.slice(0, 20)) {
-        const name = b.biomarker || b.marker_name || b.name || "Marqueur";
+    const renderBioList = () => {
+      clearEl(list);
+      if (bioRows.length === 0) {
+        list.appendChild(
+          h("li", { __doc: doc, className: "native-empty" }, "Aucun bilan sanguin enregistré.")
+        );
+        return;
+      }
+      for (const b of bioRows.slice(0, 25)) {
+        const name = b.marker || b.biomarker || b.marker_name || b.name || "Marqueur";
         const val = b.value != null ? `${b.value} ${b.unit || ""}`.trim() : "—";
         const dt = String(b.sample_date || b.date || "").slice(0, 10);
+        const st = classifyBiomarkerStatus(b.value, b.ref_low, b.ref_high);
         list.appendChild(
           h(
             "li",
             { __doc: doc, className: "native-history-item" },
             h("span", { __doc: doc }, `${dt} — ${name}`),
-            h("strong", { __doc: doc, className: "tabular-nums" }, val)
+            h(
+              "span",
+              { __doc: doc, className: "native-actions" },
+              h("strong", { __doc: doc, className: "tabular-nums" }, val),
+              h("span", { __doc: doc, className: st.cls }, st.label)
+            )
           )
         );
       }
-    }
+    };
 
+    const bioForm = h(
+      "form",
+      {
+        __doc: doc,
+        className: "native-form",
+        onSubmit: async (ev) => {
+          ev.preventDefault();
+          const markerName = inputMarker.value.trim();
+          const numVal = Number(inputVal.value);
+          if (!markerName || !Number.isFinite(numVal)) {
+            feedbackEl.dataset.tone = "error";
+            feedbackEl.textContent = "Renseigne au moins le marqueur et sa valeur numérique.";
+            return;
+          }
+          const entry = {
+            sample_date: inputDate.value || new Date().toISOString().slice(0, 10),
+            marker_name: markerName,
+            value: numVal,
+            unit: inputUnit.value.trim(),
+            ref_low: inputLow.value !== "" ? Number(inputLow.value) : null,
+            ref_high: inputHigh.value !== "" ? Number(inputHigh.value) : null,
+            notes: "",
+          };
+          try {
+            if (isLivePc) {
+              await postBloodBiomarkerLive(entry, storage);
+              feedbackEl.dataset.tone = "ok";
+              feedbackEl.textContent = `${markerName} enregistré dans DuckDB + blood_biomarkers.csv.`;
+            } else if (ctx.dataClient && typeof ctx.dataClient.enqueueUnifiedEvent === "function") {
+              await ctx.dataClient.enqueueUnifiedEvent({
+                source_module: "glycolab30",
+                event_type: "blood_biomarker",
+                event_date: entry.sample_date,
+                payload: entry,
+              });
+              feedbackEl.dataset.tone = "ok";
+              feedbackEl.textContent = `${markerName} mis en file Outbox (sync automatique au retour PC).`;
+            }
+            bioRows = [{ ...entry, marker: markerName }, ...bioRows];
+            renderBioList();
+            inputVal.value = "";
+          } catch (err) {
+            feedbackEl.dataset.tone = "error";
+            feedbackEl.textContent = String(err?.message || err);
+          }
+        },
+      },
+      presetBar,
+      h(
+        "div",
+        { __doc: doc, className: "native-field-grid" },
+        h("div", { __doc: doc, className: "field" }, h("label", { __doc: doc }, "Date prélèvement"), inputDate),
+        h("div", { __doc: doc, className: "field" }, h("label", { __doc: doc }, "Marqueur"), inputMarker),
+        h("div", { __doc: doc, className: "field" }, h("label", { __doc: doc }, "Valeur"), inputVal),
+        h("div", { __doc: doc, className: "field" }, h("label", { __doc: doc }, "Unité"), inputUnit),
+        h("div", { __doc: doc, className: "field" }, h("label", { __doc: doc }, "Ref min"), inputLow),
+        h("div", { __doc: doc, className: "field" }, h("label", { __doc: doc }, "Ref max"), inputHigh)
+      ),
+      h("button", { __doc: doc, type: "submit", className: "btn btn-primary" }, "💾 Enregistrer le marqueur")
+    );
+
+    renderBioList();
     bodyHost.appendChild(
       h(
         "article",
         { __doc: doc, className: "section-card" },
         h("h3", { __doc: doc, className: "section-title" }, "🧪 Bilans Sanguins Longitudinaux (blood_biomarkers)"),
+        bioForm,
         list
       )
     );

@@ -321,6 +321,101 @@ export async function mount(container, ctx = {}) {
     )
   );
 
+  const inputSessDate = /** @type {HTMLInputElement} */ (
+    h("input", { __doc: doc, type: "date", value: new Date().toISOString().slice(0, 10) })
+  );
+  const inputSessDomain = /** @type {HTMLSelectElement} */ (
+    h(
+      "select",
+      { __doc: doc },
+      ...["cycling", "run", "strength", "breath", "recovery", "mental"].map((d) =>
+        h("option", { __doc: doc, value: d }, d)
+      )
+    )
+  );
+  const inputSessTitle = /** @type {HTMLInputElement} */ (
+    h("input", { __doc: doc, type: "text", placeholder: "Titre (ex: Endurance SV1 90 min)" })
+  );
+  const inputSessMin = /** @type {HTMLInputElement} */ (
+    h("input", { __doc: doc, type: "number", min: "5", max: "480", value: "60" })
+  );
+  const inputSessTss = /** @type {HTMLInputElement} */ (
+    h("input", { __doc: doc, type: "number", min: "0", max: "500", value: "65" })
+  );
+  const inputSessCarbs = /** @type {HTMLInputElement} */ (
+    h("input", { __doc: doc, type: "number", min: "0", max: "140", value: "60" })
+  );
+
+  async function syncSessionsToBackend(programId) {
+    await db.putRecord("programs_and_sessions", { ...savedProgram, id: PROGRAM_RECORD_ID });
+    if (!isLivePc) return;
+    const normalized = (savedProgram.sessions || []).map((s, idx) => ({
+      session_id: String(s.session_id || `sess_${idx + 1}`).replace(/[^A-Za-z0-9._-]/g, "_").slice(0, 64),
+      planned_date: /^\d{4}-\d{2}-\d{2}$/.test(String(s.planned_date || ""))
+        ? String(s.planned_date)
+        : new Date().toISOString().slice(0, 10),
+      slot: s.slot || "AM",
+      domain: ["cycling", "run", "strength", "breath", "recovery", "mental"].includes(s.domain)
+        ? s.domain
+        : "cycling",
+      title: String(s.title || "Séance planifiée").slice(0, 180),
+      target_duration_s: Math.max(60, Math.round(Number(s.target_duration_s ?? 3600))),
+      target_tss: Math.max(0, Number(s.target_tss ?? 0)),
+      fueling_plan_json: JSON.stringify({ carbs_gh: Number(s.carbs_gh ?? 0) }),
+    }));
+    await sportCoreApi(`/api/v1/programs/${encodeURIComponent(programId)}/sessions`, {
+      method: "PUT",
+      storageImpl: storage,
+      body: { sessions: normalized },
+    });
+  }
+
+  const addSessionForm = h(
+    "form",
+    {
+      __doc: doc,
+      className: "native-form",
+      onSubmit: async (ev) => {
+        ev.preventDefault();
+        const title = inputSessTitle.value.trim();
+        if (!title) {
+          feedbackEl.dataset.tone = "error";
+          feedbackEl.textContent = "Saisis un titre pour la séance planifiée.";
+          return;
+        }
+        const newSess = {
+          session_id: `sess_${Date.now().toString(36)}`,
+          planned_date: inputSessDate.value || new Date().toISOString().slice(0, 10),
+          slot: "AM",
+          domain: inputSessDomain.value || "cycling",
+          title,
+          target_duration_s: Math.max(60, Math.round((Number(inputSessMin.value) || 60) * 60)),
+          target_tss: Math.max(0, Number(inputSessTss.value) || 0),
+          carbs_gh: Math.max(0, Number(inputSessCarbs.value) || 0),
+        };
+        savedProgram.sessions = [newSess, ...(savedProgram.sessions || [])];
+        await syncSessionsToBackend(savedProgram.program_id || "prog_active_v1");
+        renderSessions();
+        inputSessTitle.value = "";
+        feedbackEl.dataset.tone = "ok";
+        feedbackEl.textContent = isLivePc
+          ? "Séance ajoutée et synchronisée vers DuckDB (/api/v1/programs/.../sessions)."
+          : "Séance ajoutée au programme local (sport_hub_db_v2).";
+      },
+    },
+    h(
+      "div",
+      { __doc: doc, className: "native-field-grid" },
+      h("div", { __doc: doc, className: "field" }, h("label", { __doc: doc }, "Date"), inputSessDate),
+      h("div", { __doc: doc, className: "field" }, h("label", { __doc: doc }, "Domaine"), inputSessDomain),
+      h("div", { __doc: doc, className: "field" }, h("label", { __doc: doc }, "Titre séance"), inputSessTitle),
+      h("div", { __doc: doc, className: "field" }, h("label", { __doc: doc }, "Durée (min)"), inputSessMin),
+      h("div", { __doc: doc, className: "field" }, h("label", { __doc: doc }, "TSS cible"), inputSessTss),
+      h("div", { __doc: doc, className: "field" }, h("label", { __doc: doc }, "Fueling (g/h)"), inputSessCarbs)
+    ),
+    h("button", { __doc: doc, type: "submit", className: "btn btn-sm" }, "+ Ajouter séance planifiée")
+  );
+
   const quickLinks = h(
     "div",
     { __doc: doc, className: "native-actions" },
@@ -377,6 +472,7 @@ export async function mount(container, ctx = {}) {
       "article",
       { __doc: doc, className: "section-card" },
       h("h3", { __doc: doc, className: "section-title" }, "Séances planifiées"),
+      addSessionForm,
       sessionsList,
       h("p", { __doc: doc, className: "native-meta-line" }, "Raccourcis SPA internes (zéro redirection externe) :"),
       quickLinks

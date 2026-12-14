@@ -1425,4 +1425,87 @@ html, body {
   border: 1px solid var(--border);
   color: var(--text);
 }
+
+.hub-chart-empty {
+  margin: 0;
+  padding: 20px 14px;
+  border-radius: 10px;
+  border: 1px dashed var(--border);
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 13px;
+  text-align: center;
+}
+
+/* Toast non intrusif & badges Bilans Sanguins (Lot 6) */
+.hub-toast {
+  position: fixed;
+  right: 16px;
+  bottom: calc(var(--bottom-nav-h, 60px) + 14px);
+  z-index: 60;
+  max-width: min(360px, calc(100vw - 32px));
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: var(--panel-hi);
+  border: 1px solid var(--border-hi);
+  color: var(--text);
+  font-size: 13px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+}
+
+.hub-toast[data-tone="ok"] {
+  border-color: rgba(52, 211, 153, 0.6);
+}
+
+.hub-toast[data-tone="error"] {
+  border-color: rgba(239, 68, 68, 0.65);
+}
+
+.bio-status-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.bio-status-optimal {
+  background: rgba(52, 211, 153, 0.16);
+  color: #34D399;
+}
+
+.bio-status-low {
+  background: rgba(245, 158, 11, 0.18);
+  color: #FBBF24;
+}
+
+.bio-status-high {
+  background: rgba(239, 68, 68, 0.18);
+  color: #F87171;
+}
+
+.native-view-host {
+  animation: hubFadeIn 140ms ease-out;
+}
+
+@keyframes hubFadeIn {
+  from { opacity: 0; transform: translateY(3px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+/* Accessibilité tactile Mobile (<= 767px) — cibles >= 44px */
+@media (max-width: 767px) {
+  .native-actions .btn,
+  .native-form button[type="submit"],
+  .quick-module-btn {
+    min-height: 44px;
+  }
+
+  .hub-main,
+  .native-view-host {
+    max-width: 100%;
+    overflow-x: clip;
+  }
+}
 /* === BRAND-IDENTITY-OVERRIDE-END === */

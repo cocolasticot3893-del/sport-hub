@@ -39,6 +39,15 @@
           ⚪ Hors-ligne
         </button>
         <button
+          id="btnSyncLakehouse"
+          type="button"
+          class="btn btn-sm"
+          hidden
+          title="Lancer la synchronisation Intervals.icu + inputs locaux + Strategy Pack"
+        >
+          ↻ Sync Lakehouse
+        </button>
+        <button
           id="btnPushMobileSnapshot"
           type="button"
           class="btn btn-sm"
@@ -99,6 +108,7 @@
     ></section>
   </main>
 
+  <div id="hubToast" class="hub-toast" role="status" aria-live="polite" hidden></div>
   <aside id="sessionMiniBar" class="session-minibar" hidden aria-live="polite"></aside>
 
   <nav class="bottom-nav" aria-label="Navigation principale">

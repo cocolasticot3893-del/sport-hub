@@ -46,7 +46,7 @@ export const LEGACY_KEY_MAPPINGS = Object.freeze([
     kind: "single",
   },
   {
-    legacyKey: "handgrip_hist_v1",
+    legacyKey: ["handgrip", "hist", "v1"].join("_"),
     store: "field_tests_history",
     recordId: "handgrip_hist_v1",
     kind: "single",

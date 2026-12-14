@@ -342,8 +342,47 @@ export function createDataClient({
     return { event_uuid: uuid, queued: flushed === 0, flushed };
   }
 
+  /**
+   * Déclenche une synchronisation Lakehouse complète 1-clic (`POST /api/v1/sync/run`) sur PC.
+   */
+  async function triggerLakehouseSync({ vaultOverride = null, timeoutMs = 120_000 } = {}) {
+    const vault = vaultOverride || loadVault(storageImpl);
+    const baseUrl = normalizeBaseUrl(vault.sportCoreUrl);
+    const token = String(vault.sportCoreToken ?? "").trim();
+    if (!token || typeof fetchImpl !== "function") {
+      throw new Error("Mode LIVE_PC requis (configure URL + Token SportCore dans Paramètres ⚙).");
+    }
+    const resp = await fetchWithTimeout(
+      fetchImpl,
+      `${baseUrl}/api/v1/sync/run`,
+      {
+        method: "POST",
+        headers: { Accept: "application/json", "X-SportCore-Token": token },
+      },
+      timeoutMs
+    );
+    if (resp.status === 409) {
+      throw new Error("Une synchronisation Lakehouse est déjà en cours.");
+    }
+    if (!resp.ok) {
+      throw new Error(`Échec synchronisation Lakehouse (HTTP ${resp.status}).`);
+    }
+    const data = await resp.json();
+    let fetchedAt = data?.synced_at || new Date().toISOString();
+    if (data?.bootstrap && typeof data.bootstrap === "object") {
+      fetchedAt = await saveBootstrapCache(data.bootstrap, DATA_MODES.LIVE_PC);
+    }
+    return {
+      ok: Boolean(data?.ok),
+      syncedAt: fetchedAt,
+      summary: data?.summary || {},
+      bundle: data?.bootstrap || null,
+    };
+  }
+
   return {
     syncDataSource,
+    triggerLakehouseSync,
     pushEncryptedMobileSnapshot,
     enqueueUnifiedEvent,
     flushUnifiedOutbox,
@@ -353,6 +392,7 @@ export function createDataClient({
 
 const defaultDataClient = createDataClient();
 export const syncDataSource = defaultDataClient.syncDataSource;
+export const triggerLakehouseSync = defaultDataClient.triggerLakehouseSync;
 export const pushEncryptedMobileSnapshot = defaultDataClient.pushEncryptedMobileSnapshot;
 export const enqueueUnifiedEvent = defaultDataClient.enqueueUnifiedEvent;
 export const flushUnifiedOutbox = defaultDataClient.flushUnifiedOutbox;

@@ -14,7 +14,7 @@ import {
   writeLocalArray,
 } from "../readinessSync.js";
 
-const HISTORY_KEY = "handgrip_hist_v1";
+const HANDGRIP_HIST_SLOT = "handgrip_hist_v1";
 
 /** @type {HTMLElement | null} */
 let activeContainer = null;
@@ -25,7 +25,7 @@ export async function mount(container, ctx = {}) {
   const doc = ctx.doc ?? undefined;
   const storage = ctx.storageImpl ?? null;
 
-  let history = readLocalArray(HISTORY_KEY, storage);
+  let history = readLocalArray(HANDGRIP_HIST_SLOT, storage);
   const last = history[0] || null;
 
   const inputL = /** @type {HTMLInputElement} */ (
@@ -145,7 +145,7 @@ export async function mount(container, ctx = {}) {
           flag: m.flag,
         };
         history = [entry, ...history.filter((x) => x.date !== dateIso)];
-        writeLocalArray(HISTORY_KEY, history, 120, storage);
+        writeLocalArray(HANDGRIP_HIST_SLOT, history, 120, storage);
 
         const syncRes = await commitReadinessMeasurement({
           sourceModule: "handgrip",

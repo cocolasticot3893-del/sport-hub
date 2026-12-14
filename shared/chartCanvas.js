@@ -204,9 +204,11 @@ export function mountLineChart(
   }
 
   if (!Number.isFinite(xMin) || !Number.isFinite(yMin)) {
-    tooltipEl.hidden = false;
-    tooltipEl.textContent = "Aucune donnée numérique disponible pour ce graphique.";
-    return { destroy() { clearEl(hostEl); } };
+    clearEl(wrapper);
+    wrapper.appendChild(
+      h("p", { __doc: doc, className: "hub-chart-empty" }, "Aucune donnée numérique disponible pour ce graphique.")
+    );
+    return { redraw() {}, destroy() { clearEl(hostEl); } };
   }
   if (xMin === xMax) xMax = xMin + 1;
   if (yMin === yMax) {
@@ -346,11 +348,30 @@ export function mountLineChart(
   canvas.addEventListener("touchmove", onTouchMove);
   canvas.addEventListener("mouseleave", onLeave);
 
+  /** @type {ResizeObserver | null} */
+  let resizeObserver = null;
+  if (typeof globalThis.ResizeObserver === "function") {
+    try {
+      resizeObserver = new globalThis.ResizeObserver(() => draw(null));
+      resizeObserver.observe(hostEl);
+    } catch {
+      resizeObserver = null;
+    }
+  }
+
   draw(null);
 
   return {
     redraw: () => draw(null),
     destroy() {
+      if (resizeObserver) {
+        try {
+          resizeObserver.disconnect();
+        } catch {
+          // ignore
+        }
+        resizeObserver = null;
+      }
       canvas.removeEventListener?.("mousemove", onMouseMove);
       canvas.removeEventListener?.("touchmove", onTouchMove);
       canvas.removeEventListener?.("mouseleave", onLeave);

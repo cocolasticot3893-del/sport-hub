@@ -98,7 +98,9 @@ function initDomRefs() {
     statusPill: document.getElementById("hubStatusPill"),
     statusText: document.getElementById("hubStatusText"),
     btnDataSourcePill: document.getElementById("btnDataSourcePill"),
+    btnSyncLakehouse: document.getElementById("btnSyncLakehouse"),
     btnPushMobileSnapshot: document.getElementById("btnPushMobileSnapshot"),
+    hubToast: document.getElementById("hubToast"),
     btnOpenCoachDrawer: document.getElementById("btnOpenCoachDrawer"),
     lakehouseThresholdsBar: document.getElementById("lakehouseThresholdsBar"),
     nativeViewHost: document.getElementById("nativeViewHost"),
@@ -384,6 +386,9 @@ function updateDataSourcePill() {
   } else {
     els.btnDataSourcePill.textContent = "⚪ Hors-ligne";
   }
+  if (els.btnSyncLakehouse) {
+    els.btnSyncLakehouse.hidden = mode !== DATA_MODES.LIVE_PC;
+  }
   if (els.btnPushMobileSnapshot) {
     const v = loadVault();
     const canPush =
@@ -392,6 +397,45 @@ function updateDataSourcePill() {
       Boolean(v.DRIVE_WEBHOOK_URL) &&
       Boolean(v.syncPassphrase);
     els.btnPushMobileSnapshot.hidden = !canPush;
+  }
+}
+
+let toastTimerId = null;
+function showHubToast(message, tone = "ok") {
+  if (!els.hubToast) return;
+  els.hubToast.textContent = String(message || "");
+  els.hubToast.dataset.tone = tone;
+  els.hubToast.hidden = false;
+  if (toastTimerId) clearTimeout(toastTimerId);
+  toastTimerId = setTimeout(() => {
+    if (els.hubToast) els.hubToast.hidden = true;
+  }, 4200);
+}
+
+async function handleTriggerLakehouseSync() {
+  if (!state.dataClient || !els.btnSyncLakehouse) return;
+  els.btnSyncLakehouse.disabled = true;
+  els.btnSyncLakehouse.textContent = "⏳ Sync…";
+  try {
+    const res = await state.dataClient.triggerLakehouseSync();
+    if (res.bundle) {
+      state.bootstrapBundle = res.bundle;
+      state.bootstrapFetchedAt = res.syncedAt;
+    }
+    renderReadinessSummary();
+    renderLakehouseThresholdsBar();
+    if (state.activeTab === "readiness" && state.activeModuleId === null && els.nativeViewHost) {
+      await mountNativeView("./modules/readiness/cockpitView.js", "readiness-cockpit");
+    } else if (state.activeModuleId) {
+      const mod = state.registry.modules.find((m) => m.id === state.activeModuleId);
+      if (mod?.nativeModule) await mountNativeView(mod.nativeModule, mod.id);
+    }
+    showHubToast("Lakehouse synchronisé et vue rafraîchie.", "ok");
+  } catch (err) {
+    showHubToast(String(err?.message || err), "error");
+  } finally {
+    els.btnSyncLakehouse.disabled = false;
+    els.btnSyncLakehouse.textContent = "↻ Sync Lakehouse";
   }
 }
 
@@ -984,6 +1028,9 @@ function bindEvents() {
   });
   els.btnDataSourcePill?.addEventListener("click", () => {
     runDualModeSync().catch(() => {});
+  });
+  els.btnSyncLakehouse?.addEventListener("click", () => {
+    handleTriggerLakehouseSync().catch(() => {});
   });
   els.btnPushMobileSnapshot?.addEventListener("click", () => {
     handlePushMobileSnapshot().catch(() => {});
