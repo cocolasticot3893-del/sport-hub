@@ -5,31 +5,44 @@
  */
 
 import { clearEl, h } from "../../../shared/dom.js";
+import { HUB_EVENTS } from "../../../shared/hubBridge.js";
+import {
+  readIntervalsChartHistory,
+  readTestHistory,
+  recordConfirmedIntervalsEntry,
+  syncTestHistoryFromIntervals,
+} from "../../../shared/testHistorySync.js";
 import { mountTestHistoryWidget } from "../../../shared/testHistoryWidget.js";
 import {
   commitReadinessMeasurement,
   computeLocalZScore,
   flagFromZScore,
   formatReadinessFeedback,
-  readLocalArray,
+  resolveIntervalsCredentials,
   todayLocalIso,
   writeLocalArray,
 } from "../readinessSync.js";
 
 const HANDGRIP_HIST_SLOT = "handgrip_hist_v1";
+const LOCAL_CFG_KEY = "handgrip_cfg";
 
 /** @type {HTMLElement | null} */
 let activeContainer = null;
 /** @type {{ update: () => void, destroy: () => void } | null} */
 let activeHistoryWidget = null;
+/** @type {(() => void) | null} */
+let unsubscribeBridge = null;
+let activeMountToken = 0;
 
 export async function mount(container, ctx = {}) {
   unmount();
+  activeMountToken += 1;
+  const myMountToken = activeMountToken;
   activeContainer = container;
   const doc = ctx.doc ?? undefined;
   const storage = ctx.storageImpl ?? null;
 
-  let history = readLocalArray(HANDGRIP_HIST_SLOT, storage);
+  let history = readTestHistory("handgrip", storage);
   const last = history[0] || null;
 
   const inputL = /** @type {HTMLInputElement} */ (
@@ -57,9 +70,25 @@ export async function mount(container, ctx = {}) {
     })
   );
 
+  const icuStatusBadge = h("span", { __doc: doc, className: "readiness-icu-pill" });
+  const btnSyncHistory = /** @type {HTMLButtonElement} */ (
+    h("button", { __doc: doc, type: "button", className: "btn btn-ghost btn-sm" }, "↻ Sync Intervals")
+  );
   const metricsBox = h("div", { __doc: doc, className: "native-kpi-row" });
   const feedbackEl = h("p", { __doc: doc, className: "native-feedback", "aria-live": "polite" });
   const historyList = h("ul", { __doc: doc, className: "native-history-list" });
+
+  function updateIcuBadge() {
+    const creds = resolveIntervalsCredentials({ localConfigKey: LOCAL_CFG_KEY, storageImpl: storage });
+    if (creds.configured) {
+      const originLabel = creds.source === "vault" ? "Coffre-fort" : creds.source === "local" ? "Config locale" : "Mixte";
+      icuStatusBadge.dataset.tone = "ok";
+      icuStatusBadge.textContent = `Intervals : prêt (${originLabel})`;
+    } else {
+      icuStatusBadge.dataset.tone = "warn";
+      icuStatusBadge.textContent = "Intervals : local seul";
+    }
+  }
 
   function computeMetrics() {
     const l = Number(inputL.value);
@@ -107,6 +136,9 @@ export async function mount(container, ctx = {}) {
       return;
     }
     for (const item of history.slice(0, 7)) {
+      const leftTxt = Number.isFinite(Number(item.left)) ? Number(item.left).toFixed(1) : "—";
+      const rightTxt = Number.isFinite(Number(item.right)) ? Number(item.right).toFixed(1) : "—";
+      const meanTxt = Number.isFinite(Number(item.mean)) ? Number(item.mean).toFixed(1) : "—";
       historyList.appendChild(
         h(
           "li",
@@ -115,7 +147,7 @@ export async function mount(container, ctx = {}) {
           h(
             "strong",
             { __doc: doc, className: "tabular-nums" },
-            `G ${Number(item.left).toFixed(1)} / D ${Number(item.right).toFixed(1)} kg (moy ${Number(item.mean).toFixed(1)})`
+            `G ${leftTxt} / D ${rightTxt} kg (moy ${meanTxt})`
           )
         )
       );
@@ -176,6 +208,10 @@ export async function mount(container, ctx = {}) {
           navigatorImpl: ctx.navigatorImpl,
         });
 
+        if (syncRes.intervals.ok) {
+          recordConfirmedIntervalsEntry("handgrip", entry, storage);
+          refreshIntervalsHistory({ announce: false }).catch(() => {});
+        }
         const fb = formatReadinessFeedback(`Handgrip ${m.mean.toFixed(1)} kg (SNC ${m.flag})`, syncRes);
         feedbackEl.dataset.tone = fb.tone;
         feedbackEl.textContent = fb.text;
@@ -191,6 +227,7 @@ export async function mount(container, ctx = {}) {
       h("div", { __doc: doc, className: "field" }, h("label", { __doc: doc, for: "hgLeftInput" }, "Main Gauche (kg)"), inputL),
       h("div", { __doc: doc, className: "field" }, h("label", { __doc: doc, for: "hgRightInput" }, "Main Droite (kg)"), inputR)
     ),
+    h("div", { __doc: doc, className: "readiness-status-strip" }, icuStatusBadge, btnSyncHistory),
     metricsBox,
     h(
       "div",
@@ -247,20 +284,75 @@ export async function mount(container, ctx = {}) {
         return l > 0 && r > 0 ? (Math.abs(l - r) / ((l + r) / 2)) * 100 : null;
       },
     },
-    getData: () => {
-      history = readLocalArray(HANDGRIP_HIST_SLOT, storage);
-      return history;
-    },
+    getData: () => readIntervalsChartHistory("handgrip", storage),
     getValue: (item) => item?.mean,
-    emptyMessage: "Enregistre au moins 2 mesures Handgrip pour visualiser la courbe de force G/D.",
+    sourceLabel: "Source : Intervals.icu",
+    emptyMessage: "Aucune mesure Handgrip sur Intervals.icu. Clique sur « ↻ Sync Intervals » ou configure tes clés.",
     bridge: ctx.bridge ?? null,
     doc,
   });
+
+  async function refreshIntervalsHistory({ announce = false } = {}) {
+    btnSyncHistory.disabled = true;
+    const bundle = typeof ctx.getBundle === "function" ? ctx.getBundle() : null;
+    const res = await syncTestHistoryFromIntervals("handgrip", {
+      storageImpl: storage,
+      fetchImpl: ctx.fetchImpl,
+      navigatorImpl: ctx.navigatorImpl,
+      bundleDaily: bundle?.cockpit_today?.daily_28d ?? null,
+      localConfigKey: LOCAL_CFG_KEY,
+      bridge: ctx.bridge ?? null,
+    });
+    if (myMountToken !== activeMountToken) return res;
+    btnSyncHistory.disabled = false;
+    history = res.entries;
+    updateIcuBadge();
+    renderPreview();
+    renderHistory();
+    activeHistoryWidget?.update();
+    if (announce) {
+      feedbackEl.dataset.tone = res.ok ? "ok" : res.offline || res.skipped ? "warn" : "error";
+      feedbackEl.textContent = res.message;
+    }
+    return res;
+  }
+
+  btnSyncHistory.addEventListener("click", () => {
+    refreshIntervalsHistory({ announce: true }).catch(() => {});
+  });
+
+  updateIcuBadge();
   renderPreview();
   renderHistory();
+  refreshIntervalsHistory({ announce: false }).catch(() => {});
+
+  if (ctx.bridge && typeof ctx.bridge.subscribe === "function") {
+    unsubscribeBridge = ctx.bridge.subscribe((msg) => {
+      if (myMountToken !== activeMountToken) return;
+      if (
+        msg?.type === HUB_EVENTS.LEDGER_UPDATED ||
+        msg?.type === HUB_EVENTS.SNAPSHOT_UPDATED ||
+        msg?.type === HUB_EVENTS.VAULT_UPDATED
+      ) {
+        history = readTestHistory("handgrip", storage);
+        updateIcuBadge();
+        renderPreview();
+        renderHistory();
+      }
+    });
+  }
 }
 
 export function unmount() {
+  activeMountToken += 1;
+  if (unsubscribeBridge) {
+    try {
+      unsubscribeBridge();
+    } catch {
+      // ignore
+    }
+    unsubscribeBridge = null;
+  }
   if (activeHistoryWidget) {
     activeHistoryWidget.destroy();
     activeHistoryWidget = null;

@@ -8,7 +8,12 @@
 
 import { clearEl, h, safeJsonParse } from "../../../shared/dom.js";
 import { recordInterferenceEvent, getActiveInterferenceLocks } from "../../../shared/ecosystemLedger.js";
+import { HUB_EVENTS } from "../../../shared/hubBridge.js";
 import { formatPlayerClock, getSessionPlayer, PLAYER_STATUS } from "../../../shared/sessionPlayer.js";
+import {
+  readIntervalsChartHistory,
+  syncTestHistoryFromIntervals,
+} from "../../../shared/testHistorySync.js";
 import { mountTestHistoryWidget } from "../../../shared/testHistoryWidget.js";
 import { getAllCatalogExercises } from "./catalog.js";
 import { computeSessionMetrics } from "./engine.js";
@@ -19,8 +24,20 @@ const WEBBREATH_HIST_KEY = "webbreath_hist_v1";
 let activeContainer = null;
 /** @type {(() => void) | null} */
 let unsubscribePlayer = null;
+/** @type {(() => void) | null} */
+let unsubscribeBridge = null;
 /** @type {{ update: () => void, destroy: () => void } | null} */
 let activeHistoryWidget = null;
+/** @type {ReturnType<typeof setInterval> | null} */
+let boltTimerId = null;
+let activeMountToken = 0;
+
+function stopBoltTimer() {
+  if (boltTimerId !== null) {
+    clearInterval(boltTimerId);
+    boltTimerId = null;
+  }
+}
 
 function readBreathHistory(storageImpl) {
   const ls = storageImpl && typeof storageImpl.getItem === "function"
@@ -84,6 +101,8 @@ function buildBreathPhases(exercise, sets = 3, repsPerSet = 10) {
 
 export async function mount(container, ctx = {}) {
   unmount();
+  activeMountToken += 1;
+  const myMountToken = activeMountToken;
   activeContainer = container;
   const doc = ctx.doc ?? undefined;
   const storage = ctx.storageImpl ?? null;
@@ -91,6 +110,8 @@ export async function mount(container, ctx = {}) {
 
   const exercises = getAllCatalogExercises();
   let selectedId = exercises[0]?.id ?? null;
+  let activeMode = "pacer"; // "pacer" | "bolt" (1 seul mode actif à la fois)
+  let boltStartedAt = 0;
 
   const clockEl = h("div", { __doc: doc, className: "wb-clock tabular-nums" }, "00:00");
   const phaseEl = h("p", { __doc: doc, className: "native-meta-line" }, "Sélectionne un protocole respiratoire ou RMT/K5.");
@@ -98,12 +119,26 @@ export async function mount(container, ctx = {}) {
   const feedbackEl = h("p", { __doc: doc, className: "native-feedback", "aria-live": "polite" });
   const locksBox = h("div", { __doc: doc, className: "interference-bar" });
   const catalogGrid = h("div", { __doc: doc, className: "seance-grid" });
+  const boltClockEl = h("div", { __doc: doc, className: "wb-clock tabular-nums" }, "0 s");
 
   const inputSets = /** @type {HTMLInputElement} */ (h("input", { __doc: doc, type: "number", min: "1", max: "10", value: "3" }));
   const inputReps = /** @type {HTMLInputElement} */ (h("input", { __doc: doc, type: "number", min: "5", max: "40", value: "10" }));
   const inputLoad = /** @type {HTMLInputElement} */ (h("input", { __doc: doc, type: "number", min: "0", max: "200", value: "0", placeholder: "cmH2O (si K5/RMT)" }));
-  const inputBolt = /** @type {HTMLInputElement} */ (h("input", { __doc: doc, type: "number", min: "0", max: "120", value: "", placeholder: "BOLT (s)" }));
+  const inputBolt = /** @type {HTMLInputElement} */ (h("input", { __doc: doc, id: "wbBoltInput", type: "number", min: "1", max: "120", value: "", placeholder: "ex: 34 s" }));
   const inputDyspnea = /** @type {HTMLInputElement} */ (h("input", { __doc: doc, type: "number", min: "1", max: "10", value: "5" }));
+
+  const btnModePacer = /** @type {HTMLButtonElement} */ (
+    h("button", { __doc: doc, type: "button", className: "btn btn-sm readiness-mode-btn", dataset: { active: "true", mode: "pacer" } }, "🫁 Pacer / RMT")
+  );
+  const btnModeBolt = /** @type {HTMLButtonElement} */ (
+    h("button", { __doc: doc, type: "button", className: "btn btn-sm readiness-mode-btn", dataset: { active: "false", mode: "bolt" } }, "⏱ Test BOLT")
+  );
+  const btnSyncHistory = /** @type {HTMLButtonElement} */ (
+    h("button", { __doc: doc, type: "button", className: "btn btn-ghost btn-sm" }, "↻ Sync Intervals")
+  );
+  const btnBoltChrono = /** @type {HTMLButtonElement} */ (
+    h("button", { __doc: doc, type: "button", className: "btn btn-primary" }, "▶ Démarrer chrono BOLT")
+  );
 
   function renderLocks() {
     clearEl(locksBox);
@@ -182,12 +217,75 @@ export async function mount(container, ctx = {}) {
 
     renderLocks();
     activeHistoryWidget?.update();
+    ctx.bridge?.notifyLedgerUpdated?.({ sourceModule: "webbreath" });
     feedbackEl.dataset.tone = "ok";
     feedbackEl.textContent = isHeavyRmt
       ? `Séance RMT « ${exercise?.name} » enregistrée (verrou RMT 2h activé avant séance clé vélo).`
       : `Séance « ${exercise?.name} » enregistrée.`;
     ctx.onReadinessUpdated?.();
   }
+
+  async function recordBoltOnly() {
+    stopBoltTimer();
+    btnBoltChrono.textContent = "▶ Démarrer chrono BOLT";
+    const boltSec = Math.round(Number(inputBolt.value));
+    if (!Number.isFinite(boltSec) || boltSec <= 0) {
+      feedbackEl.dataset.tone = "error";
+      feedbackEl.textContent = "Renseigne un score BOLT valide (> 0 s) ou utilise le chronomètre.";
+      return;
+    }
+    const nowIso = new Date().toISOString();
+    const prevHist = readTestHistory("bolt", storage);
+    const entry = {
+      date: nowIso.slice(0, 10),
+      at: nowIso,
+      exerciseId: "bolt_test",
+      name: "Test BOLT",
+      boltSec,
+      loadCmH2o: null,
+      dyspnea: null,
+    };
+    writeBreathHistory([entry, ...prevHist], storage);
+
+    if (ctx.dataClient && typeof ctx.dataClient.enqueueUnifiedEvent === "function") {
+      try {
+        await ctx.dataClient.enqueueUnifiedEvent({
+          source_module: "webbreath",
+          event_type: "bolt_test_completed",
+          event_date: entry.date,
+          payload: { bolt_sec: boltSec },
+        });
+      } catch {
+        // Outbox best-effort
+      }
+    }
+
+    activeHistoryWidget?.update();
+    ctx.bridge?.notifyLedgerUpdated?.({ sourceModule: "webbreath" });
+    feedbackEl.dataset.tone = "ok";
+    feedbackEl.textContent = `Score BOLT ${boltSec} s enregistré.`;
+    ctx.onReadinessUpdated?.();
+  }
+
+  btnBoltChrono.addEventListener("click", () => {
+    if (boltTimerId !== null) {
+      stopBoltTimer();
+      const elapsed = Math.max(1, Math.round((Date.now() - boltStartedAt) / 1000));
+      boltClockEl.textContent = `${elapsed} s`;
+      inputBolt.value = String(elapsed);
+      btnBoltChrono.textContent = "▶ Démarrer chrono BOLT";
+      feedbackEl.dataset.tone = "ok";
+      feedbackEl.textContent = `Chrono arrêté à ${elapsed} s — clique sur « Enregistrer BOLT » pour valider.`;
+      return;
+    }
+    boltStartedAt = Date.now();
+    boltClockEl.textContent = "0 s";
+    btnBoltChrono.textContent = "■ Stop (1re envie d'inspirer)";
+    boltTimerId = setInterval(() => {
+      const elapsed = Math.max(0, Math.round((Date.now() - boltStartedAt) / 1000));
+      boltClockEl.textContent = `${elapsed} s`;
+    }, 250);
+  });
 
   function renderCatalog() {
     clearEl(catalogGrid);
@@ -233,6 +331,95 @@ export async function mount(container, ctx = {}) {
   }
 
   const historyChartHost = h("div", { __doc: doc, className: "native-history-chart-slot" });
+  const modeBodyHost = h("div", { __doc: doc, className: "webbreath-mode-host" });
+  const catalogCard = h(
+    "article",
+    { __doc: doc, className: "section-card" },
+    h("h3", { __doc: doc, className: "section-title" }, "Catalogue respiratoire"),
+    catalogGrid
+  );
+
+  function renderActiveMode() {
+    btnModePacer.dataset.active = String(activeMode === "pacer");
+    btnModeBolt.dataset.active = String(activeMode === "bolt");
+    clearEl(modeBodyHost);
+
+    if (activeMode === "pacer") {
+      stopBoltTimer();
+      btnBoltChrono.textContent = "▶ Démarrer chrono BOLT";
+      catalogCard.hidden = false;
+      modeBodyHost.appendChild(
+        h(
+          "div",
+          { __doc: doc, dataset: { activeTest: "pacer" } },
+          clockEl,
+          phaseEl,
+          h("div", { __doc: doc, className: "seance-progress-track" }, progressFill),
+          locksBox,
+          h(
+            "div",
+            { __doc: doc, className: "native-field-grid" },
+            h("div", { __doc: doc, className: "field" }, h("label", { __doc: doc }, "Séries"), inputSets),
+            h("div", { __doc: doc, className: "field" }, h("label", { __doc: doc }, "Cycles / série"), inputReps),
+            h("div", { __doc: doc, className: "field" }, h("label", { __doc: doc }, "Charge RMT (cmH2O)"), inputLoad),
+            h("div", { __doc: doc, className: "field" }, h("label", { __doc: doc }, "Dyspnée (1-10)"), inputDyspnea)
+          ),
+          h(
+            "div",
+            { __doc: doc, className: "native-actions" },
+            h("button", { __doc: doc, type: "button", className: "btn btn-primary", onClick: launchSelected }, "▶ Lancer le pacer"),
+            h(
+              "button",
+              {
+                __doc: doc,
+                type: "button",
+                className: "btn",
+                onClick: () => {
+                  const ex = exercises.find((e) => e.id === selectedId) || exercises[0];
+                  if (ex) recordBreathSession(ex, 180);
+                },
+              },
+              "✓ Journaliser séance"
+            )
+          )
+        )
+      );
+    } else {
+      catalogCard.hidden = true;
+      modeBodyHost.appendChild(
+        h(
+          "div",
+          { __doc: doc, dataset: { activeTest: "bolt" } },
+          h(
+            "p",
+            { __doc: doc, className: "native-meta-line" },
+            "Test BOLT (Body Oxygen Level Test) : expire normalement, bloque le nez et chronomètre jusqu'au premier besoin net d'inspirer."
+          ),
+          boltClockEl,
+          h(
+            "div",
+            { __doc: doc, className: "native-field-grid" },
+            h("div", { __doc: doc, className: "field" }, h("label", { __doc: doc, for: "wbBoltInput" }, "Score BOLT (s)"), inputBolt)
+          ),
+          h(
+            "div",
+            { __doc: doc, className: "native-actions" },
+            btnBoltChrono,
+            h("button", { __doc: doc, type: "button", className: "btn", onClick: recordBoltOnly }, "✓ Enregistrer BOLT")
+          )
+        )
+      );
+    }
+  }
+
+  btnModePacer.addEventListener("click", () => {
+    activeMode = "pacer";
+    renderActiveMode();
+  });
+  btnModeBolt.addEventListener("click", () => {
+    activeMode = "bolt";
+    renderActiveMode();
+  });
 
   const root = h(
     "div",
@@ -240,46 +427,28 @@ export async function mount(container, ctx = {}) {
     h(
       "article",
       { __doc: doc, className: "section-card" },
-      h("h2", { __doc: doc, className: "section-title" }, "🫁 WebBreath — Pacer, RMT & K5"),
-      clockEl,
-      phaseEl,
-      h("div", { __doc: doc, className: "seance-progress-track" }, progressFill),
-      locksBox,
       h(
         "div",
-        { __doc: doc, className: "native-field-grid" },
-        h("div", { __doc: doc, className: "field" }, h("label", { __doc: doc }, "Séries"), inputSets),
-        h("div", { __doc: doc, className: "field" }, h("label", { __doc: doc }, "Cycles / série"), inputReps),
-        h("div", { __doc: doc, className: "field" }, h("label", { __doc: doc }, "Charge RMT (cmH2O)"), inputLoad),
-        h("div", { __doc: doc, className: "field" }, h("label", { __doc: doc }, "Score BOLT (s)"), inputBolt),
-        h("div", { __doc: doc, className: "field" }, h("label", { __doc: doc }, "Dyspnée (1-10)"), inputDyspnea)
+        { __doc: doc, className: "section-head" },
+        h("h2", { __doc: doc, className: "section-title" }, "🫁 WebBreath — Respiration & BOLT"),
+        h("span", { __doc: doc, className: "section-meta" }, "1 mode actif à la fois")
       ),
       h(
         "div",
-        { __doc: doc, className: "native-actions" },
-        h("button", { __doc: doc, type: "button", className: "btn btn-primary", onClick: launchSelected }, "▶ Lancer le pacer"),
-        h(
-          "button",
-          {
-            __doc: doc,
-            type: "button",
-            className: "btn",
-            onClick: () => {
-              const ex = exercises.find((e) => e.id === selectedId) || exercises[0];
-              if (ex) recordBreathSession(ex, 180);
-            },
-          },
-          "✓ Journaliser séance"
-        )
+        { __doc: doc, className: "readiness-toolbar" },
+        h("div", { __doc: doc, className: "readiness-mode-group" }, btnModePacer, btnModeBolt),
+        btnSyncHistory
       ),
+      modeBodyHost,
       feedbackEl
     ),
     historyChartHost,
-    h("article", { __doc: doc, className: "section-card" }, h("h3", { __doc: doc, className: "section-title" }, "Catalogue respiratoire"), catalogGrid)
+    catalogCard
   );
 
   clearEl(container);
   container.appendChild(root);
+  renderActiveMode();
   activeHistoryWidget = mountTestHistoryWidget(historyChartHost, {
     title: "📈 Évolution Test BOLT — Tolérance CO₂",
     subtitle: "Respiration & RMT/K5",
@@ -294,14 +463,50 @@ export async function mount(container, ctx = {}) {
       decimals: 0,
       getValue: (item) => item?.loadCmH2o,
     },
-    getData: () => readBreathHistory(storage),
+    getData: () => readIntervalsChartHistory("bolt", storage),
     getValue: (item) => item?.boltSec,
-    emptyMessage: "Journalise au moins 2 scores BOLT (s) pour suivre l'évolution de ta tolérance au CO₂.",
+    sourceLabel: "Source : Intervals.icu",
+    emptyMessage: "Aucune mesure BOLT sur Intervals.icu. Clique sur « ↻ Sync Intervals » ou configure tes clés.",
     bridge: ctx.bridge ?? null,
     doc,
   });
+
+  async function refreshIntervalsHistory({ announce = false } = {}) {
+    btnSyncHistory.disabled = true;
+    const bundle = typeof ctx.getBundle === "function" ? ctx.getBundle() : null;
+    const res = await syncTestHistoryFromIntervals("bolt", {
+      storageImpl: storage,
+      fetchImpl: ctx.fetchImpl,
+      navigatorImpl: ctx.navigatorImpl,
+      bundleDaily: bundle?.cockpit_today?.daily_28d ?? null,
+      bridge: ctx.bridge ?? null,
+    });
+    if (myMountToken !== activeMountToken) return res;
+    btnSyncHistory.disabled = false;
+    activeHistoryWidget?.update();
+    if (announce) {
+      feedbackEl.dataset.tone = res.ok ? "ok" : res.offline || res.skipped ? "warn" : "error";
+      feedbackEl.textContent = res.message;
+    }
+    return res;
+  }
+
+  btnSyncHistory.addEventListener("click", () => {
+    refreshIntervalsHistory({ announce: true }).catch(() => {});
+  });
+
   renderLocks();
   renderCatalog();
+  refreshIntervalsHistory({ announce: false }).catch(() => {});
+
+  if (ctx.bridge && typeof ctx.bridge.subscribe === "function") {
+    unsubscribeBridge = ctx.bridge.subscribe((msg) => {
+      if (myMountToken !== activeMountToken) return;
+      if (msg?.type === HUB_EVENTS.LEDGER_UPDATED || msg?.type === HUB_EVENTS.SNAPSHOT_UPDATED) {
+        renderLocks();
+      }
+    });
+  }
 
   unsubscribePlayer = player.subscribe((snap) => {
     const isMine = snap.moduleId === "webbreath" && (snap.status === PLAYER_STATUS.RUNNING || snap.status === PLAYER_STATUS.PAUSED);
@@ -317,9 +522,19 @@ export async function mount(container, ctx = {}) {
 }
 
 export function unmount() {
+  activeMountToken += 1;
+  stopBoltTimer();
   if (unsubscribePlayer) {
     unsubscribePlayer();
     unsubscribePlayer = null;
+  }
+  if (unsubscribeBridge) {
+    try {
+      unsubscribeBridge();
+    } catch {
+      // ignore
+    }
+    unsubscribeBridge = null;
   }
   if (activeHistoryWidget) {
     activeHistoryWidget.destroy();

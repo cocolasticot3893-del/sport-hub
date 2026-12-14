@@ -2,7 +2,7 @@
  * Service Worker racine unique pour Sport Hub (stratifié en 2 paliers).
  */
 
-const CACHE_VERSION = "sport-hub-v22";
+const CACHE_VERSION = "sport-hub-v25";
 
 const TIER0_ASSETS = [
   "./",
@@ -21,12 +21,12 @@ const TIER0_ASSETS = [
   "./shared/driveSync.js",
   "./shared/ecosystemLedger.js",
   "./shared/hubBridge.js",
-  "./shared/migration.js",
-  "./shared/sessionPlayer.js",
   "./shared/vault.js",
 ];
 
 const TIER1_ASSETS = [
+  "./shared/migration.js",
+  "./shared/sessionPlayer.js",
   "./modules/pilotage/glycolab30/icon.svg",
   "./modules/pilotage/glycolab30/js/engine-cgm.js",
   "./modules/pilotage/glycolab30/js/engine-evo.js",
@@ -53,6 +53,8 @@ const TIER1_ASSETS = [
   "./modules/pilotage/webplanner/styles.css",
   "./modules/pilotage/webplanner/view.js",
   "./modules/pilotage/webplanner/workoutBuilder.js",
+  "./modules/readiness/bilan-soir/icon.svg",
+  "./modules/readiness/bilan-soir/view.js",
   "./modules/readiness/cmj/icon.svg",
   "./modules/readiness/cmj/view.js",
   "./modules/readiness/cockpitView.js",
@@ -166,6 +168,7 @@ const TIER1_ASSETS = [
   "./shared/errorGuard.js",
   "./shared/intervalsApi.js",
   "./shared/outbox.js",
+  "./shared/testHistorySync.js",
   "./shared/testHistoryWidget.js",
   "./icon-192.png",
   "./icon-512.png",

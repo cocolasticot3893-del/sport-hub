@@ -88,7 +88,39 @@ function createEmptyLedger() {
       lastEnv: null,
     },
     quinzaineState: null,
+    eveningCheckin: null,
   };
+}
+
+function normalizeEveningCheckin(raw) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const date =
+    typeof raw.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(raw.date)
+      ? raw.date
+      : null;
+  if (!date) return null;
+  const out = {
+    date,
+    updatedAt: typeof raw.updatedAt === "string" ? raw.updatedAt : null,
+  };
+  const numFields = [
+    "eveningSrpe",
+    "muscularStress",
+    "physicalCap",
+    "cogHours",
+    "mentalDemand",
+    "cogLoadUA",
+    "frustrationTilt",
+    "overallStress",
+    "emotionalBalance",
+    "fuelingRecov",
+    "sleepHygiene",
+  ];
+  for (const field of numFields) {
+    const val = toFiniteOrNull(raw[field]);
+    if (val !== null) out[field] = val;
+  }
+  return out;
 }
 
 function normalizeLedger(raw) {
@@ -125,6 +157,9 @@ function normalizeLedger(raw) {
   if (raw.quinzaineState && typeof raw.quinzaineState === "object") {
     base.quinzaineState = { ...raw.quinzaineState };
   }
+  if (raw.eveningCheckin && typeof raw.eveningCheckin === "object") {
+    base.eveningCheckin = normalizeEveningCheckin(raw.eveningCheckin);
+  }
   return base;
 }
 
@@ -142,6 +177,7 @@ function writeLedger(ledger, storageImpl, { notify = true } = {}) {
       getHubBridge("ledger").notifyLedgerUpdated({
         readinessFlags: ledger.readinessFlags,
         readinessMeta: ledger.readinessMeta,
+        eveningCheckin: ledger.eveningCheckin,
       });
     } catch {
       // Ignorer hors navigateur
@@ -267,6 +303,27 @@ export function updateQuinzaineState(quinzaineState = {}, storageImpl = null) {
     ...(quinzaineState && typeof quinzaineState === "object" ? quinzaineState : {}),
     updatedAt: new Date().toISOString(),
   };
+  return writeLedger(ledger, storageImpl);
+}
+
+/**
+ * Enregistre le résumé du Bilan du soir dans `ECOSYSTEM_ACTIVITY_LEDGER_V1`
+ * sans jamais modifier ni écraser les drapeaux matinaux `readinessFlags` / `readinessMeta`.
+ * @param {Record<string, unknown>} summary
+ * @param {Storage | null} [storageImpl=null]
+ */
+export function recordEveningCheckin(summary = {}, storageImpl = null) {
+  const ledger = readEcosystemLedger(storageImpl);
+  const candidate = normalizeEveningCheckin({
+    ...(summary && typeof summary === "object" ? summary : {}),
+    date:
+      typeof summary?.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(summary.date)
+        ? summary.date
+        : getLocalDateKey(),
+    updatedAt: new Date().toISOString(),
+  });
+  if (!candidate) return ledger;
+  ledger.eveningCheckin = candidate;
   return writeLedger(ledger, storageImpl);
 }
 

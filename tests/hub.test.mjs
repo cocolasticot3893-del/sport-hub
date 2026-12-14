@@ -61,6 +61,7 @@ import * as handgripView from "../modules/readiness/handgrip/view.js";
 import * as wbltView from "../modules/readiness/wblt-ankle/view.js";
 import * as neuroView from "../modules/readiness/neuro-readiness/view.js";
 import * as cmjView from "../modules/readiness/cmj/view.js";
+import * as bilanSoirView from "../modules/readiness/bilan-soir/view.js";
 import * as cockpitView from "../modules/readiness/cockpitView.js";
 import {
   resolveIntervalsCredentials,
@@ -118,21 +119,22 @@ describe("manifest.json — PWA installable", () => {
   });
 });
 
-describe("config/modules.registry.json — registre des 13 modules", () => {
+describe("config/modules.registry.json — registre des 14 modules", () => {
   const registry = JSON.parse(readUtf8("config/modules.registry.json"));
 
-  it("déclare exactement 3 onglets et 13 modules, tous actifs (0 planifié)", () => {
+  it("déclare exactement 3 onglets et 14 modules, tous actifs (0 planifié)", () => {
     const tabIds = registry.tabs.map((t) => t.id);
     assert.deepEqual(tabIds, ["readiness", "seances", "pilotage"]);
-    assert.equal(registry.modules.length, 13);
+    assert.equal(registry.modules.length, 14);
 
     const enabled = registry.modules.filter((m) => m.enabled === true);
     const planned = registry.modules.filter((m) => m.enabled === false);
-    assert.equal(enabled.length, 13);
+    assert.equal(enabled.length, 14);
     assert.equal(planned.length, 0);
     assert.deepEqual(
       enabled.map((m) => m.id).sort(),
       [
+        "bilan-soir",
         "cmj",
         "glycolab30",
         "handgrip",
@@ -202,8 +204,8 @@ describe("sw.js & garde-fous Qualité/Sécurité", () => {
     assert.match(swSource, /caches\.delete\s*\(/);
   });
 
-  it("utilise CACHE_VERSION sport-hub-v22 stratifié en 2 paliers (< 260 Ko Palier 0) et couvre 100 % des assets runtime", () => {
-    assert.match(swSource, /const\s+CACHE_VERSION\s*=\s*"sport-hub-v22"\s*;/);
+  it("utilise CACHE_VERSION sport-hub-v25 stratifié en 2 paliers (< 260 Ko Palier 0) et couvre 100 % des assets runtime", () => {
+    assert.match(swSource, /const\s+CACHE_VERSION\s*=\s*"sport-hub-v25"\s*;/);
     const t0Match = swSource.match(/const\s+TIER0_ASSETS\s*=\s*\[([\s\S]*?)\];/);
     const t1Match = swSource.match(/const\s+TIER1_ASSETS\s*=\s*\[([\s\S]*?)\];/);
     assert.ok(t0Match, "TIER0_ASSETS introuvable dans sw.js");
@@ -1351,6 +1353,7 @@ describe("Lot 2 — Vues SPA natives Readiness, Cockpit Matin & Coach Drawer", (
       "modules/readiness/wblt-ankle/view.js",
       "modules/readiness/neuro-readiness/view.js",
       "modules/readiness/cmj/view.js",
+      "modules/readiness/bilan-soir/view.js",
     ];
     for (const rel of nativeFiles) {
       const src = readUtf8(rel);
@@ -1363,7 +1366,7 @@ describe("Lot 2 — Vues SPA natives Readiness, Cockpit Matin & Coach Drawer", (
     assert.match(css, /@media\s*\(\s*min-width:\s*1024px\s*\)/);
     const reg = JSON.parse(readUtf8("config/modules.registry.json"));
     const nativeReadiness = reg.modules.filter((m) => m.tab === "readiness");
-    assert.equal(nativeReadiness.length, 4);
+    assert.equal(nativeReadiness.length, 5);
     for (const m of nativeReadiness) {
       assert.equal(m.kind, "native");
       assert.ok(existsRel(m.nativeModule), `Module natif introuvable: ${m.nativeModule}`);
@@ -1688,10 +1691,10 @@ describe("Lot 5 (Gate C) — Miroir adaptation offline, Coach IA structuré & SW
   });
 });
 
-describe("Lot 6 — Intégration E2E des 13 vues SPA + Cockpit, Sync 1-clic & Chart état vide", () => {
-  it("monte et démonte proprement les 13 modules du registre + cockpitView sans erreur ni fuite DOM", async () => {
+describe("Lot 6 — Intégration E2E des 14 vues SPA + Cockpit, Sync 1-clic & Chart état vide", () => {
+  it("monte et démonte proprement les 14 modules du registre + cockpitView sans erreur ni fuite DOM", async () => {
     const registry = JSON.parse(readUtf8("config/modules.registry.json"));
-    assert.equal(registry.modules.length, 13);
+    assert.equal(registry.modules.length, 14);
 
     const doc = createMinimalDocument();
     const store = new Map();
@@ -1792,8 +1795,8 @@ describe("Lot 6b — Layout PC/Mobile, Finition Pro & Cockpit SNAPSHOT_UPDATED",
     assert.doesNotMatch(cockpitRaw, /1 commit/i);
     assert.match(cockpitRaw, /Tests individuels/);
     assert.match(cockpitRaw, /Accès rapide/);
-    assert.match(cockpitRaw, /Enregistrement unique · Synchronisé/);
-    assert.match(cockpitRaw, /Enregistrer le bilan matin/);
+    assert.match(cockpitRaw, /1 test par étape/);
+    assert.match(cockpitRaw, /Enregistrer & Suivant/);
   });
 
   it("impose le rail desktop margin-left: 216px et la barre basse mobile repeat(3, minmax(0, 1fr))", () => {
@@ -2168,7 +2171,7 @@ describe("Courbes historiques & métriques synthétiques des tests (shared/testH
     // 1 seule mesure -> message explicite
     data = [{ date: "2026-12-12", jhMean: 38.5 }];
     widget.update();
-    assert.ok(host.textContent.includes("1 mesure enregistrée"));
+    assert.ok(host.textContent.includes("1 mesure Intervals.icu"));
     assert.ok(host.textContent.includes("38.5 cm"));
 
     // Ajout d'une 2e mesure + notification hubBridge -> courbe Canvas rendue et KPI mis à jour
@@ -2179,7 +2182,7 @@ describe("Courbes historiques & métriques synthétiques des tests (shared/testH
     bridge.notifyLedgerUpdated({ sourceModule: "cmj" });
     assert.ok(host.textContent.includes("40.5 cm"));
     assert.ok(host.textContent.includes("+2.0 cm"));
-    assert.ok(!host.textContent.includes("1 mesure enregistrée"));
+    assert.ok(!host.textContent.includes("1 mesure Intervals.icu"));
 
     // Nettoyage complet au destroy()
     widget.destroy();
@@ -2208,12 +2211,16 @@ describe("Courbes historiques & métriques synthétiques des tests (shared/testH
       setItem: (k, v) => store.set(k, String(v)),
       removeItem: (k) => store.delete(k),
     };
-    storage.setItem(
-      "handgrip_hist_v1",
-      JSON.stringify([
-        { date: "2026-12-14", left: 54.0, right: 55.0, mean: 54.5, asymPct: 1.8 },
-        { date: "2026-12-10", left: 52.0, right: 53.0, mean: 52.5, asymPct: 1.9 },
-      ])
+    const { recordConfirmedIntervalsEntry } = await import("../shared/testHistorySync.js");
+    recordConfirmedIntervalsEntry(
+      "handgrip",
+      { date: "2026-12-14", left: 54.0, right: 55.0, mean: 54.5, asymPct: 1.8 },
+      storage
+    );
+    recordConfirmedIntervalsEntry(
+      "handgrip",
+      { date: "2026-12-10", left: 52.0, right: 53.0, mean: 52.5, asymPct: 1.9 },
+      storage
     );
     const hgView = await import("../modules/readiness/handgrip/view.js");
     await hgView.mount(host, { doc, storageImpl: storage });
@@ -2332,5 +2339,655 @@ describe("NeuroReadiness 90s — Protocole unique & Historique Intervals.icu", (
     assert.equal(host.children.length, 0);
   });
 });
+
+describe("Isolation 1 test par écran & Sync courbes Intervals.icu tous tests", () => {
+  function findNodes(root, predicate, acc = []) {
+    if (!root || typeof root !== "object") return acc;
+    if (predicate(root)) acc.push(root);
+    const kids = Array.isArray(root.children) ? root.children : [];
+    for (const c of kids) findNodes(c, predicate, acc);
+    return acc;
+  }
+
+  function makeMemoryStorage() {
+    const m = new Map();
+    return {
+      getItem: (k) => (m.has(k) ? m.get(k) : null),
+      setItem: (k, v) => m.set(k, String(v)),
+      removeItem: (k) => m.delete(k),
+    };
+  }
+
+  it("isole 1 seul test actif par étape dans cockpitView.js (Précédent / Passer / Suivant)", async () => {
+    const doc = createMinimalDocument();
+    const host = doc.createElement("div");
+    const storage = makeMemoryStorage();
+
+    await cockpitView.mount(host, { doc, storageImpl: storage });
+
+    // Étape 1 : Handgrip seul présent, WBLT / PVT / CMJ absents
+    assert.equal(findNodes(host, (n) => n.id === "ckHgL").length, 1);
+    assert.equal(findNodes(host, (n) => n.id === "ckHgR").length, 1);
+    assert.equal(findNodes(host, (n) => n.id === "ckWbltL").length, 0);
+    assert.equal(findNodes(host, (n) => n.id === "ckPvt").length, 0);
+    assert.equal(findNodes(host, (n) => n.id === "ckCmj").length, 0);
+
+    // Clic sur « Passer » -> Étape 2 : WBLT seul présent, Handgrip absent
+    const skipBtn = findNodes(host, (n) => n.tagName === "BUTTON" && n.dataset?.action === "skip")[0];
+    assert.ok(skipBtn, "Bouton Passer introuvable");
+    skipBtn.dispatchEvent({ type: "click" });
+
+    assert.equal(findNodes(host, (n) => n.id === "ckHgL").length, 0);
+    assert.equal(findNodes(host, (n) => n.id === "ckWbltL").length, 1);
+    assert.equal(findNodes(host, (n) => n.id === "ckPvt").length, 0);
+    assert.equal(findNodes(host, (n) => n.id === "ckCmj").length, 0);
+
+    // Clic sur « Précédent » -> retour à Handgrip seul
+    const prevBtn = findNodes(host, (n) => n.tagName === "BUTTON" && n.dataset?.action === "prev")[0];
+    assert.ok(prevBtn, "Bouton Précédent introuvable");
+    prevBtn.dispatchEvent({ type: "click" });
+
+    assert.equal(findNodes(host, (n) => n.id === "ckHgL").length, 1);
+    assert.equal(findNodes(host, (n) => n.id === "ckWbltL").length, 0);
+
+    cockpitView.unmount();
+    assert.equal(host.children.length, 0);
+  });
+
+  it("isole Pacer/RMT et Test BOLT dans webbreath/view.js (1 seul mode actif à la fois)", async () => {
+    const doc = createMinimalDocument();
+    const host = doc.createElement("div");
+    const storage = makeMemoryStorage();
+
+    await webbreathView.mount(host, { doc, storageImpl: storage });
+    // Par défaut : mode pacer uniquement (champ BOLT absent du DOM)
+    assert.equal(findNodes(host, (n) => n.dataset?.activeTest === "pacer").length, 1);
+    assert.equal(findNodes(host, (n) => n.id === "wbBoltInput").length, 0);
+
+    // Bascule sur « Test BOLT » : seul BOLT actif, Pacer absent
+    const boltBtn = findNodes(host, (n) => n.tagName === "BUTTON" && n.dataset?.mode === "bolt")[0];
+    assert.ok(boltBtn, "Bouton mode Test BOLT introuvable");
+    boltBtn.dispatchEvent({ type: "click" });
+
+    assert.equal(findNodes(host, (n) => n.dataset?.activeTest === "bolt").length, 1);
+    assert.equal(findNodes(host, (n) => n.dataset?.activeTest === "pacer").length, 0);
+    assert.equal(findNodes(host, (n) => n.id === "wbBoltInput").length, 1);
+
+    webbreathView.unmount();
+    assert.equal(host.children.length, 0);
+  });
+
+  it("extrait, fusionne et synchronise l'historique Intervals.icu sur tous les tests (CMJ, Handgrip, WBLT, Neuro, BOLT, T6-T7)", async () => {
+    const syncMod = await import("../shared/testHistorySync.js");
+
+    // 1. Extraction & fusion/déduplication CMJ + Handgrip + WBLT
+    const wellnessRows = [
+      { id: "2026-12-10", CMJHeight: 37.5, CmjCvPct: 2.1, HandgripGauche: 51.0, HandgripDroit: 53.0, WBLTG: 11.2, WBLTD: 11.6, RaideurCheville: 2, PvtMedian: 245, BoltScore: 34, T6T7Relief: 4 },
+      { id: "2026-12-13", CMJHeight: 39.2, CmjCvPct: 1.8, HandgripGauche: 53.5, HandgripDroit: 54.5, WBLTG: 11.5, WBLTD: 11.8, RaideurCheville: 2, PvtMedian: 235, BoltScore: 38, T6T7Relief: 5 },
+    ];
+
+    const cmjRemote = syncMod.extractTestEntriesFromWellness("cmj", wellnessRows);
+    assert.equal(cmjRemote.length, 2);
+    assert.equal(cmjRemote[1].jhMean, 39.2);
+
+    // Priorité aux détails locaux (trials: 3) + enrichissement distant sans doublon sur la même date
+    const cmjMerged = syncMod.mergeTestHistory(
+      "cmj",
+      [{ date: "2026-12-13", jhMean: 39.4, trials: 3 }],
+      cmjRemote
+    );
+    assert.equal(cmjMerged.length, 2);
+    assert.equal(cmjMerged[0].jhMean, 39.4);
+    assert.equal(cmjMerged[0].trials, 3);
+    assert.equal(cmjMerged[0].cvPct, 1.8);
+
+    // 2. Fallback FLAT_KEYS + gestion hors-ligne / sans identifiants
+    const emptyStore = makeMemoryStorage();
+    const skippedRes = await syncMod.syncAllTestHistoriesFromIntervals({ storageImpl: emptyStore });
+    assert.equal(skippedRes.skipped, true);
+
+    const flatStore = makeMemoryStorage();
+    flatStore.setItem("INTERVALS_ATHLETE_ID", "i777");
+    flatStore.setItem("INTERVALS_API_KEY", "flat-secret");
+    const offlineRes = await syncMod.syncAllTestHistoriesFromIntervals({
+      storageImpl: flatStore,
+      navigatorImpl: { onLine: false },
+    });
+    assert.equal(offlineRes.offline, true);
+    assert.equal(offlineRes.skipped, true);
+
+    // 3. Synchronisation live alimentant les 6 tests + mise à jour immédiate de cmj/view.js et cockpitView.js
+    const liveStore = makeMemoryStorage();
+    liveStore.setItem(
+      "GLOBAL_ATHLETE_VAULT_V1",
+      JSON.stringify({ INTERVALS_ATHLETE_ID: "i777", INTERVALS_API_KEY: "live-secret" })
+    );
+    let fetchCalls = 0;
+    const mockFetch = async () => {
+      fetchCalls += 1;
+      return {
+        ok: true,
+        status: 200,
+        headers: { get: () => "application/json" },
+        json: async () => wellnessRows,
+      };
+    };
+
+    const doc = createMinimalDocument();
+    const host = doc.createElement("div");
+    await cmjView.mount(host, {
+      doc,
+      storageImpl: liveStore,
+      fetchImpl: mockFetch,
+      navigatorImpl: { onLine: true },
+    });
+    await new Promise((resolve) => setTimeout(resolve, 25));
+
+    assert.ok(fetchCalls >= 1);
+    assert.ok(host.textContent.includes("39.2 cm"), "La courbe CMJ doit afficher la donnée Intervals.icu fusionnée");
+    const cmjSaved = JSON.parse(liveStore.getItem("cmj_telemetry_sessions_v2") || "[]");
+    assert.equal(cmjSaved.length, 2);
+    cmjView.unmount();
+
+    // Cockpit lit bien cmj_telemetry_sessions_v2 et rafraîchit toutes les courbes
+    await cockpitView.mount(host, {
+      doc,
+      storageImpl: liveStore,
+      fetchImpl: mockFetch,
+      navigatorImpl: { onLine: true },
+    });
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    assert.ok(host.textContent.includes("39.2 cm"), "cockpitView doit afficher la courbe CMJ à jour (cmj_telemetry_sessions_v2)");
+    cockpitView.unmount();
+  });
+
+  it("respecte les garde-fous DOM, CSS sticky et Service Worker v25 sur les fichiers ajoutés/modifiés", () => {
+    const syncSrc = readUtf8("shared/testHistorySync.js");
+    assert.equal(/\.(?:innerHTML|outerHTML|insertAdjacentHTML)\b/.test(syncSrc), false);
+    assert.equal(/\bon(?:click|change|input|submit)\s*=\s*["']/.test(syncSrc), false);
+
+    const css = readUtf8("styles.css");
+    assert.equal(/\.checkin-[^{]*\{[^}]*overflow:\s*hidden/.test(css), false);
+
+    const swSrc = readUtf8("sw.js");
+    assert.match(swSrc, /const\s+CACHE_VERSION\s*=\s*"sport-hub-v25"\s*;/);
+    assert.match(swSrc, /\.\/shared\/testHistorySync\.js/);
+    assert.match(swSrc, /skipWaiting\s*\(\s*\)/);
+    assert.match(swSrc, /clients\.claim\s*\(\s*\)/);
+    assert.match(swSrc, /caches\.delete\s*\(/);
+  });
+});
+
+describe("Bilan du soir — Vue native, Sync Intervals.icu, Courbes & Garde-fous", () => {
+  it("construit les 11 champs custom Intervals.icu et préserve les drapeaux matinaux dans le ledger", async () => {
+    const { entry, intervalsPatch } = bilanSoirView.buildEveningPayload(
+      {
+        eveningSrpe: 7,
+        muscularStress: 4,
+        physicalCap: 3,
+        cogHours: 5.5,
+        mentalDemand: 6,
+        frustrationTilt: 3,
+        overallStress: 2,
+        emotionalBalance: 5,
+        fuelingRecov: 3,
+        sleepHygieneTags: ["caffeine"],
+      },
+      "2026-12-14"
+    );
+
+    assert.equal(entry.cogLoadUA, 33);
+    assert.equal(entry.sleepHygiene, 0);
+    assert.deepEqual(Object.keys(intervalsPatch).sort(), [
+      "CogHours",
+      "CogLoadUA",
+      "EmotionalBalance",
+      "EveningSrpe",
+      "FrustrationTilt",
+      "FuelingRecov",
+      "MentalDemand",
+      "MuscularStress",
+      "OverallStress",
+      "PhysicalCap",
+      "SleepHygiene",
+    ]);
+    assert.equal(intervalsPatch.CogLoadUA, 33);
+    assert.equal(intervalsPatch.SleepHygiene, 0);
+
+    // Préservation des drapeaux matinaux dans ECOSYSTEM_ACTIVITY_LEDGER_V1
+    const store = new Map();
+    const storage = {
+      getItem: (k) => (store.has(k) ? store.get(k) : null),
+      setItem: (k, v) => store.set(k, String(v)),
+      removeItem: (k) => store.delete(k),
+    };
+    updateReadinessFlags({ sna: "GREEN", snc: "AMBER", tendon: "GREEN" }, storage, { source: "direct" });
+
+    const { recordEveningCheckin } = await import("../shared/ecosystemLedger.js");
+    const afterEvening = recordEveningCheckin(entry, storage);
+    assert.equal(afterEvening.readinessFlags.sna, "GREEN");
+    assert.equal(afterEvening.readinessFlags.snc, "AMBER");
+    assert.equal(afterEvening.readinessFlags.tendon, "GREEN");
+    assert.equal(afterEvening.eveningCheckin.date, "2026-12-14");
+    assert.equal(afterEvening.eveningCheckin.cogLoadUA, 33);
+  });
+
+  it("extrait, fusionne et déduplique l'historique Bilan du soir (Intervals.icu + legacy evening_telemetry_records_v1)", async () => {
+    const {
+      extractTestEntriesFromWellness,
+      mergeTestHistory,
+      readTestHistory,
+      syncTestHistoryFromIntervals,
+    } = await import("../shared/testHistorySync.js");
+
+    const remoteRows = [
+      {
+        id: "2026-12-12",
+        EveningSrpe: 6,
+        MuscularStress: 3,
+        PhysicalCap: 4,
+        CogHours: 4.5,
+        MentalDemand: 6,
+        CogLoadUA: 27,
+        FrustrationTilt: 2,
+        OverallStress: 2,
+        EmotionalBalance: 5,
+        FuelingRecov: 2,
+        SleepHygiene: 1,
+      },
+      {
+        id: "2026-12-13",
+        EveningSrpe: 8,
+        MuscularStress: 5,
+        PhysicalCap: 2,
+        CogHours: 6.0,
+        MentalDemand: 7,
+        FrustrationTilt: 6,
+        OverallStress: 4,
+        EmotionalBalance: 3,
+        FuelingRecov: 1,
+        SleepHygiene: 0,
+      },
+    ];
+
+    const extracted = extractTestEntriesFromWellness("evening", remoteRows);
+    assert.equal(extracted.length, 2);
+    assert.equal(extracted[1].cogLoadUA, 42); // Calculé automatiquement (6.0 * 7)
+
+    const merged = mergeTestHistory(
+      "evening",
+      [{ date: "2026-12-13", eveningSrpe: 7, cogLoadUA: 38.5, sleepHygieneTags: ["late_screen"], source: "local" }],
+      extracted
+    );
+    assert.equal(merged.length, 2);
+    assert.equal(merged[0].date, "2026-12-13");
+    assert.equal(merged[0].eveningSrpe, 7); // Priorité locale
+    assert.equal(merged[0].muscularStress, 5); // Enrichissement distant
+
+    // Compatibilité legacy dictionary `evening_telemetry_records_v1` + sync Intervals.icu
+    const store = new Map([
+      [
+        "evening_telemetry_records_v1",
+        JSON.stringify({
+          "2026-12-11": {
+            date: "2026-12-11",
+            sport_srpe: 5,
+            sport_muscular_stress: 2,
+            sport_physical_cap: 5,
+            work_cognitive_hours: 3.5,
+            work_mental_demand: 5,
+            work_frustration_tilt: 2,
+            other_overall_stress: 2,
+            other_emotional_balance: 5,
+            other_fueling_recovery: 3,
+            other_sleep_hygiene: 1,
+            sleep_hygiene_tags: ["none"],
+          },
+        }),
+      ],
+      [
+        VAULT_KEY,
+        JSON.stringify({ INTERVALS_ATHLETE_ID: "i99999", INTERVALS_API_KEY: "secret-key" }),
+      ],
+    ]);
+    const storage = {
+      getItem: (k) => (store.has(k) ? store.get(k) : null),
+      setItem: (k, v) => store.set(k, String(v)),
+      removeItem: (k) => store.delete(k),
+    };
+
+    const legacyRead = readTestHistory("evening", storage);
+    assert.equal(legacyRead.length, 1);
+    assert.equal(legacyRead[0].cogLoadUA, 17.5);
+
+    const syncRes = await syncTestHistoryFromIntervals("evening", {
+      storageImpl: storage,
+      fetchImpl: async () => ({
+        ok: true,
+        status: 200,
+        json: async () => remoteRows,
+        text: async () => JSON.stringify(remoteRows),
+      }),
+      navigatorImpl: { onLine: true },
+    });
+    assert.equal(syncRes.ok, true);
+    assert.equal(syncRes.imported, 2);
+    assert.equal(syncRes.entries.length, 3);
+  });
+
+  it("isole 1 seule étape active à la fois, sauvegarde, met à jour la courbe et respecte les garde-fous", async () => {
+    const doc = createMinimalDocument();
+    const host = doc.createElement("section");
+    const store = new Map([
+      [
+        VAULT_KEY,
+        JSON.stringify({ INTERVALS_ATHLETE_ID: "i12345", INTERVALS_API_KEY: "api-key-test" }),
+      ],
+    ]);
+    const storage = {
+      getItem: (k) => (store.has(k) ? store.get(k) : null),
+      setItem: (k, v) => store.set(k, String(v)),
+      removeItem: (k) => store.delete(k),
+    };
+    const bridge = createHubBridge({ source: "test-evening", BroadcastChannelImpl: null, windowImpl: null });
+    let putCalls = 0;
+    let lastPutBody = null;
+    let focusState = false;
+
+    const mockFetch = async (_url, opts = {}) => {
+      if (opts.method === "PUT") {
+        putCalls += 1;
+        lastPutBody = JSON.parse(opts.body);
+        return { ok: true, status: 200, json: async () => ({}), text: async () => "{}" };
+      }
+      const rows = [
+        { id: "2026-12-12", EveningSrpe: 5, CogHours: 4, MentalDemand: 5, CogLoadUA: 20, OverallStress: 2, EmotionalBalance: 5, FuelingRecov: 2, SleepHygiene: 1 },
+        { id: "2026-12-13", EveningSrpe: 6, CogHours: 5, MentalDemand: 6, CogLoadUA: 30, OverallStress: 3, EmotionalBalance: 4, FuelingRecov: 2, SleepHygiene: 1 },
+      ];
+      return { ok: true, status: 200, json: async () => rows, text: async () => JSON.stringify(rows) };
+    };
+
+    const findNodes = (node, pred, acc = []) => {
+      if (!node || typeof node !== "object") return acc;
+      if (pred(node)) acc.push(node);
+      if (Array.isArray(node.children)) {
+        for (const c of node.children) findNodes(c, pred, acc);
+      }
+      return acc;
+    };
+
+    await bilanSoirView.mount(host, {
+      doc,
+      storageImpl: storage,
+      bridge,
+      fetchImpl: mockFetch,
+      navigatorImpl: { onLine: true },
+      setFocusMode: (val) => {
+        focusState = Boolean(val);
+      },
+      dataClient: {
+        enqueueUnifiedEvent: async () => ({ flushed: true }),
+      },
+    });
+    await new Promise((r) => setTimeout(r, 25));
+
+    // Étape 1 active uniquement : sRPE présent, champs étape 2 absents
+    assert.equal(findNodes(host, (n) => n.id === "eveningSrpeInput").length, 1);
+    assert.equal(findNodes(host, (n) => n.id === "eveningCogHoursInput").length, 0);
+
+    // Passage étape 1 -> étape 2 -> étape 3
+    const nextBtn1 = findNodes(host, (n) => n.dataset?.navAction === "next")[0];
+    assert.ok(nextBtn1);
+    nextBtn1.dispatchEvent({ type: "click" });
+    assert.equal(findNodes(host, (n) => n.id === "eveningCogHoursInput").length, 1);
+    assert.equal(findNodes(host, (n) => n.id === "eveningSrpeInput").length, 0);
+
+    const nextBtn2 = findNodes(host, (n) => n.dataset?.navAction === "next")[0];
+    assert.ok(nextBtn2);
+    nextBtn2.dispatchEvent({ type: "click" });
+    const saveBtn = findNodes(host, (n) => n.dataset?.navAction === "save")[0];
+    assert.ok(saveBtn);
+    saveBtn.dispatchEvent({ type: "click" });
+    await new Promise((r) => setTimeout(r, 25));
+
+    assert.equal(putCalls, 1);
+    assert.equal(lastPutBody.EveningSrpe, 4);
+    assert.equal(lastPutBody.CogLoadUA, 20);
+    assert.ok(host.textContent.includes("Synchronisé Intervals.icu"));
+    assert.ok(host.textContent.includes("20.0 UA"));
+
+    // Nettoyage focus + DOM au unmount
+    bilanSoirView.unmount();
+    bridge.close();
+    assert.equal(focusState, false);
+    assert.equal(host.children.length, 0);
+
+    // Garde-fous DOM / CSS / SW
+    const viewSrc = readUtf8("modules/readiness/bilan-soir/view.js");
+    assert.equal(/\.(?:innerHTML|outerHTML|insertAdjacentHTML)\b/.test(viewSrc), false);
+    assert.equal(/\bon(?:click|change|input|submit)\s*=\s*["']/.test(viewSrc), false);
+    assert.equal(/serviceWorker\.register/.test(viewSrc), false);
+    const css = readUtf8("styles.css");
+    assert.equal(/\.evening-[^{]*\{[^}]*overflow:\s*hidden/.test(css), false);
+    const swSrc = readUtf8("sw.js");
+    assert.match(swSrc, /\.\/modules\/readiness\/bilan-soir\/view\.js/);
+    assert.match(swSrc, /\.\/modules\/readiness\/bilan-soir\/icon\.svg/);
+  });
+});
+
+describe("Source unique Intervals.icu, HRV4Training & Stroop IES (v25)", () => {
+  it("n'affiche jamais de mesure uniquement locale dans les graphes (Source : Intervals.icu uniquement)", async () => {
+    const {
+      readIntervalsChartHistory,
+      recordConfirmedIntervalsEntry,
+      syncTestHistoryFromIntervals,
+    } = await import("../shared/testHistorySync.js");
+
+    const store = new Map([
+      // Données purement locales (non présentes sur Intervals.icu)
+      [
+        "handgrip_hist_v1",
+        JSON.stringify([
+          { date: "2026-12-12", left: 50, right: 52, mean: 51, source: "local" },
+          { date: "2026-12-13", left: 52, right: 54, mean: 53, source: "local" },
+        ]),
+      ],
+    ]);
+    const storage = {
+      getItem: (k) => (store.has(k) ? store.get(k) : null),
+      setItem: (k, v) => store.set(k, String(v)),
+      removeItem: (k) => store.delete(k),
+    };
+
+    // Aucune donnée Intervals.icu -> graphe strictement vide
+    assert.equal(readIntervalsChartHistory("handgrip", storage).length, 0);
+
+    const doc = createMinimalDocument();
+    const host = doc.createElement("section");
+    await handgripView.mount(host, {
+      doc,
+      storageImpl: storage,
+      navigatorImpl: { onLine: false },
+    });
+    assert.ok(host.textContent.includes("Source : Intervals.icu"));
+    assert.ok(host.textContent.includes("Aucune mesure Handgrip sur Intervals.icu"));
+    handgripView.unmount();
+
+    // Confirmation HTTP 200 -> apparaît dans le cache Intervals.icu
+    recordConfirmedIntervalsEntry("handgrip", { date: "2026-12-13", left: 52, right: 54, mean: 53 }, storage);
+    assert.equal(readIntervalsChartHistory("handgrip", storage).length, 1);
+
+    // Sync Intervals.icu -> alimente les courbes avec les données /wellness
+    store.set(VAULT_KEY, JSON.stringify({ INTERVALS_ATHLETE_ID: "i123", INTERVALS_API_KEY: "k123" }));
+    const res = await syncTestHistoryFromIntervals("handgrip", {
+      storageImpl: storage,
+      fetchImpl: async () => {
+        const body = [
+          { id: "2026-12-11", HandgripGauche: 49, HandgripDroit: 51 },
+          { id: "2026-12-12", HandgripGauche: 51, HandgripDroit: 53 },
+        ];
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify(body),
+          json: async () => body,
+        };
+      },
+      navigatorImpl: { onLine: true },
+    });
+    assert.equal(res.ok, true);
+    assert.equal(readIntervalsChartHistory("handgrip", storage).length, 3);
+  });
+
+  it("extrait HRV4Training (hrv / restingHR / hrvSDNN), met à jour SNA dans le ledger et affiche la courbe dans cockpitView", async () => {
+    const {
+      extractTestEntriesFromWellness,
+      computeHrvSnaFlag,
+      readIntervalsChartHistory,
+      syncAllTestHistoriesFromIntervals,
+    } = await import("../shared/testHistorySync.js");
+
+    const wellnessRows = [
+      { id: "2026-12-09", hrv: 74, restingHR: 48, hrvSDNN: 62 },
+      { id: "2026-12-10", hrv: 76, restingHR: 47, hrvSDNN: 64 },
+      { id: "2026-12-11", hrv: 75, restingHR: 48, hrvSDNN: 63 },
+      { id: "2026-12-12", hrv: 73, restingHR: 49, hrvSDNN: 61 },
+      { id: "2026-12-13", hrv: 58, restingHR: 55, hrvSDNN: 49 },
+    ];
+
+    const hrvExtracted = extractTestEntriesFromWellness("hrv", wellnessRows);
+    assert.equal(hrvExtracted.length, 5);
+    assert.equal(hrvExtracted[4].hrv, 58);
+    assert.equal(hrvExtracted[4].restingHR, 55);
+    assert.equal(hrvExtracted[4].hrvSDNN, 49);
+
+    const snaEval = computeHrvSnaFlag(hrvExtracted);
+    assert.equal(snaEval.flag, "RED");
+
+    const store = new Map([
+      [VAULT_KEY, JSON.stringify({ INTERVALS_ATHLETE_ID: "i777", INTERVALS_API_KEY: "k777" })],
+    ]);
+    const storage = {
+      getItem: (k) => (store.has(k) ? store.get(k) : null),
+      setItem: (k, v) => store.set(k, String(v)),
+      removeItem: (k) => store.delete(k),
+    };
+
+    const syncRes = await syncAllTestHistoriesFromIntervals({
+      storageImpl: storage,
+      fetchImpl: async () => ({
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify(wellnessRows),
+        json: async () => wellnessRows,
+      }),
+      navigatorImpl: { onLine: true },
+    });
+    assert.equal(syncRes.ok, true);
+    assert.equal(readIntervalsChartHistory("hrv", storage).length, 5);
+    const ledger = readEcosystemLedger(storage);
+    assert.equal(ledger.readinessFlags.sna, "RED");
+
+    // Affichage dans cockpitView (onglet ❤️ HRV4Training)
+    const doc = createMinimalDocument();
+    const host = doc.createElement("section");
+    await cockpitView.mount(host, {
+      doc,
+      storageImpl: storage,
+      fetchImpl: async () => ({
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify(wellnessRows),
+        json: async () => wellnessRows,
+      }),
+      navigatorImpl: { onLine: true },
+    });
+    await new Promise((r) => setTimeout(r, 25));
+
+    const findNodes = (node, pred, acc = []) => {
+      if (!node || typeof node !== "object") return acc;
+      if (pred(node)) acc.push(node);
+      if (Array.isArray(node.children)) {
+        for (const c of node.children) findNodes(c, pred, acc);
+      }
+      return acc;
+    };
+
+    const hrvTab = findNodes(host, (n) => n.dataset?.trendId === "hrv")[0];
+    assert.ok(hrvTab, "L'onglet ❤️ HRV4Training doit être présent dans cockpitView");
+    hrvTab.dispatchEvent({ type: "click" });
+    assert.ok(host.textContent.includes("HRV4Training"));
+    assert.ok(host.textContent.includes("58 ms"));
+    assert.ok(host.textContent.includes("55 bpm"));
+    assert.ok(host.textContent.includes("Source : Intervals.icu"));
+    cockpitView.unmount();
+  });
+
+  it("affiche la courbe Stroop IES (Source : Intervals.icu) dans neuro-readiness/view.js et cockpitView.js", async () => {
+    const store = new Map([
+      [VAULT_KEY, JSON.stringify({ INTERVALS_ATHLETE_ID: "i888", INTERVALS_API_KEY: "k888" })],
+    ]);
+    const storage = {
+      getItem: (k) => (store.has(k) ? store.get(k) : null),
+      setItem: (k, v) => store.set(k, String(v)),
+      removeItem: (k) => store.delete(k),
+    };
+    const neuroRows = [
+      { id: "2026-12-11", PvtMedian: 242, PvtLapses: 0, StroopIES: 640, StroopAcc: 96, CognitiveZ: 0.4 },
+      { id: "2026-12-12", PvtMedian: 238, PvtLapses: 0, StroopIES: 615, StroopAcc: 98, CognitiveZ: 0.7 },
+      { id: "2026-12-13", PvtMedian: 235, PvtLapses: 0, StroopIES: 590, StroopAcc: 100, CognitiveZ: 1.1 },
+    ];
+    const mockFetch = async () => ({
+      ok: true,
+      status: 200,
+      text: async () => JSON.stringify(neuroRows),
+      json: async () => neuroRows,
+    });
+
+    const doc = createMinimalDocument();
+    const host = doc.createElement("section");
+    await neuroView.mount(host, {
+      doc,
+      storageImpl: storage,
+      fetchImpl: mockFetch,
+      navigatorImpl: { onLine: true },
+    });
+    await new Promise((r) => setTimeout(r, 25));
+
+    const findNodes = (node, pred, acc = []) => {
+      if (!node || typeof node !== "object") return acc;
+      if (pred(node)) acc.push(node);
+      if (Array.isArray(node.children)) {
+        for (const c of node.children) findNodes(c, pred, acc);
+      }
+      return acc;
+    };
+
+    const stroopTab = findNodes(host, (n) => n.dataset?.neuroMetric === "stroop")[0];
+    assert.ok(stroopTab, "Le sélecteur Stroop IES doit être présent dans neuro-readiness/view.js");
+    stroopTab.dispatchEvent({ type: "click" });
+    assert.ok(host.textContent.includes("Stroop IES"));
+    assert.ok(host.textContent.includes("590 ms"));
+    assert.ok(host.textContent.includes("Source : Intervals.icu"));
+    neuroView.unmount();
+
+    // Vérification aussi dans cockpitView (onglet 🎯 Stroop IES)
+    const cockpitHost = doc.createElement("section");
+    await cockpitView.mount(cockpitHost, {
+      doc,
+      storageImpl: storage,
+      fetchImpl: mockFetch,
+      navigatorImpl: { onLine: true },
+    });
+    await new Promise((r) => setTimeout(r, 25));
+    const cockpitStroopTab = findNodes(cockpitHost, (n) => n.dataset?.trendId === "stroop")[0];
+    assert.ok(cockpitStroopTab, "L'onglet 🎯 Stroop IES doit être présent dans cockpitView");
+    cockpitStroopTab.dispatchEvent({ type: "click" });
+    assert.ok(cockpitHost.textContent.includes("590 ms"));
+    cockpitView.unmount();
+  });
+});
+
+
 
 

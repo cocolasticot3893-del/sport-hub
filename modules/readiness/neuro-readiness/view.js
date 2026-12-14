@@ -9,6 +9,10 @@
 
 import { clearEl, h } from "../../../shared/dom.js";
 import { fetchWellness } from "../../../shared/intervalsApi.js";
+import {
+  readIntervalsChartHistory,
+  recordConfirmedIntervalsEntry,
+} from "../../../shared/testHistorySync.js";
 import { mountTestHistoryWidget } from "../../../shared/testHistoryWidget.js";
 import {
   commitReadinessMeasurement,
@@ -219,6 +223,9 @@ export async function syncNeuroHistoryFromIntervals({
       maxRetries: 1,
     });
     const remote = extractNeuroEntriesFromIntervalsWellness(records);
+    for (const r of remote) {
+      recordConfirmedIntervalsEntry("neuro", r, storageImpl);
+    }
     const merged = mergeNeuroHistory(local, remote, MAX_HISTORY_ITEMS);
     writeLocalArray(HISTORY_KEY, merged, MAX_HISTORY_ITEMS, storageImpl);
     return {
@@ -748,6 +755,11 @@ export async function mount(container, ctx = {}) {
     feedbackEl.dataset.tone = fb.tone;
     feedbackEl.textContent = fb.text;
     retryIcuBtn.hidden = Boolean(syncRes.intervals.ok);
+    if (syncRes.intervals.ok) {
+      recordConfirmedIntervalsEntry("neuro", entry, storage);
+      activeHistoryWidget?.update();
+      refreshIntervalsHistory({ announce: false }).catch(() => {});
+    }
     updateIcuBadge();
     ctx.onReadinessUpdated?.();
   }
@@ -767,7 +779,15 @@ export async function mount(container, ctx = {}) {
     retryIcuBtn.disabled = false;
     feedbackEl.dataset.tone = res.ok ? "ok" : res.offline || res.skipped ? "warn" : "error";
     feedbackEl.textContent = res.message;
-    if (res.ok) retryIcuBtn.hidden = true;
+    if (res.ok) {
+      retryIcuBtn.hidden = true;
+      const latestEntry = history.find((item) => item.date === lastSavedDate);
+      if (latestEntry) {
+        recordConfirmedIntervalsEntry("neuro", latestEntry, storage);
+        activeHistoryWidget?.update();
+      }
+      refreshIntervalsHistory({ announce: false }).catch(() => {});
+    }
   });
 
   function startProtocol() {
@@ -861,10 +881,106 @@ export async function mount(container, ctx = {}) {
     feedbackEl
   );
 
+  const neuroChartConfigs = [
+    {
+      id: "pvt",
+      chip: "⚡ PVT-B (ms)",
+      title: "📈 NeuroReadiness — PVT-B Médian",
+      subtitle: "Vigilance SNC (plus bas = meilleur)",
+      unit: "ms",
+      decimals: 0,
+      lowerIsBetter: true,
+      primaryLabel: "PVT médian",
+      primaryColor: "#5FA8EE",
+      target: { value: 260, label: "Seuil 260 ms", color: "rgba(52, 211, 153, 0.8)" },
+      secondaryMetric: {
+        label: "Lapses",
+        unit: "",
+        decimals: 0,
+        getValue: (item) => item?.pvtLapses,
+      },
+      getValue: (item) => item?.pvtMedian,
+      emptyMessage: "Aucune donnée PVT-B sur Intervals.icu. Clique sur « ↻ Sync Intervals » ou configure tes clés.",
+    },
+    {
+      id: "stroop",
+      chip: "🎯 Stroop IES (ms)",
+      title: "📈 NeuroReadiness — Stroop IES",
+      subtitle: "Contrôle exécutif (plus bas = meilleur)",
+      unit: "ms",
+      decimals: 0,
+      lowerIsBetter: true,
+      primaryLabel: "Stroop IES",
+      primaryColor: "#E56B4E",
+      secondaryMetric: {
+        label: "Précision",
+        unit: "%",
+        decimals: 0,
+        getValue: (item) => item?.stroopAcc,
+      },
+      getValue: (item) => item?.stroopIES,
+      emptyMessage: "Aucune donnée Stroop IES sur Intervals.icu. Clique sur « ↻ Sync Intervals » ou configure tes clés.",
+    },
+    {
+      id: "cogZ",
+      chip: "🧠 Z-score SNC",
+      title: "📈 NeuroReadiness — Score Z Cognitif",
+      subtitle: "Composite vigilance & exécutif",
+      unit: "z",
+      decimals: 2,
+      lowerIsBetter: false,
+      primaryLabel: "Cognitive Z",
+      primaryColor: "#34D399",
+      target: { value: 0, label: "Baseline 0.00", color: "rgba(95, 168, 238, 0.75)" },
+      getValue: (item) => item?.z,
+      emptyMessage: "Aucun score Z cognitif sur Intervals.icu. Clique sur « ↻ Sync Intervals » ou configure tes clés.",
+    },
+  ];
+
+  let selectedNeuroMetricId = "pvt";
+  const neuroChartTabs = h("div", {
+    __doc: doc,
+    className: "cockpit-trend-tabs neuro-history-card",
+    role: "tablist",
+    "aria-label": "Courbe NeuroReadiness",
+  });
   const historyChartHost = h("div", {
     __doc: doc,
     className: "native-history-chart-slot neuro-history-card",
   });
+
+  function mountSelectedNeuroChart(metricId) {
+    const cfg = neuroChartConfigs.find((c) => c.id === metricId) ?? neuroChartConfigs[0];
+    selectedNeuroMetricId = cfg.id;
+    clearEl(neuroChartTabs);
+    for (const item of neuroChartConfigs) {
+      neuroChartTabs.appendChild(
+        h(
+          "button",
+          {
+            __doc: doc,
+            type: "button",
+            role: "tab",
+            className: "cockpit-trend-tab",
+            dataset: { active: String(item.id === selectedNeuroMetricId), neuroMetric: item.id },
+            onClick: () => mountSelectedNeuroChart(item.id),
+          },
+          item.chip
+        )
+      );
+    }
+    if (activeHistoryWidget) {
+      activeHistoryWidget.destroy();
+      activeHistoryWidget = null;
+    }
+    activeHistoryWidget = mountTestHistoryWidget(historyChartHost, {
+      ...cfg,
+      sourceLabel: "Source : Intervals.icu",
+      getData: () => readIntervalsChartHistory("neuro", storage),
+      bridge: ctx.bridge ?? null,
+      doc,
+    });
+  }
 
   const histDetails = h(
     "details",
@@ -875,32 +991,15 @@ export async function mount(container, ctx = {}) {
 
   clearEl(container);
   container.appendChild(
-    h("div", { __doc: doc, className: "native-view-stack native-view-stack-dense" }, card, historyChartHost, histDetails)
+    h(
+      "div",
+      { __doc: doc, className: "native-view-stack native-view-stack-dense" },
+      card,
+      h("section", { __doc: doc, className: "cockpit-trends-section neuro-history-card" }, neuroChartTabs, historyChartHost),
+      histDetails
+    )
   );
-  activeHistoryWidget = mountTestHistoryWidget(historyChartHost, {
-    title: "📈 Évolution NeuroReadiness — PVT-B",
-    subtitle: "Vigilance SNC (plus bas = meilleur)",
-    unit: "ms",
-    decimals: 0,
-    lowerIsBetter: true,
-    primaryLabel: "PVT médian",
-    primaryColor: "#5FA8EE",
-    target: { value: 260, label: "Seuil 260 ms", color: "rgba(52, 211, 153, 0.8)" },
-    secondaryMetric: {
-      label: "Lapses",
-      unit: "",
-      decimals: 0,
-      getValue: (item) => item?.pvtLapses,
-    },
-    getData: () => {
-      history = readLocalArray(HISTORY_KEY, storage);
-      return history;
-    },
-    getValue: (item) => item?.pvtMedian,
-    emptyMessage: "Réalise au moins 2 sessions NeuroReadiness pour suivre la tendance de ton temps de réaction.",
-    bridge: ctx.bridge ?? null,
-    doc,
-  });
+  mountSelectedNeuroChart(selectedNeuroMetricId);
   updateIcuBadge();
   renderBaseline();
   renderMetrics();

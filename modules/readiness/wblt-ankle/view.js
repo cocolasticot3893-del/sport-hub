@@ -5,22 +5,33 @@
  */
 
 import { clearEl, h } from "../../../shared/dom.js";
+import { HUB_EVENTS } from "../../../shared/hubBridge.js";
+import {
+  readIntervalsChartHistory,
+  readTestHistory,
+  recordConfirmedIntervalsEntry,
+  syncTestHistoryFromIntervals,
+} from "../../../shared/testHistorySync.js";
 import { mountTestHistoryWidget } from "../../../shared/testHistoryWidget.js";
 import {
   commitReadinessMeasurement,
   computeLocalZScore,
   formatReadinessFeedback,
-  readLocalArray,
+  resolveIntervalsCredentials,
   todayLocalIso,
   writeLocalArray,
 } from "../readinessSync.js";
 
 const LOGS_KEY = "wblt_logs";
+const LOCAL_CFG_KEY = "wblt_cfg";
 
 /** @type {HTMLElement | null} */
 let activeContainer = null;
 /** @type {{ update: () => void, destroy: () => void } | null} */
 let activeHistoryWidget = null;
+/** @type {(() => void) | null} */
+let unsubscribeBridge = null;
+let activeMountToken = 0;
 
 function evaluateTendonFlag(asymCm, stiffness, minCm) {
   if (stiffness >= 4 || asymCm >= 2.0 || minCm < 8.0) return "RED";
@@ -30,11 +41,13 @@ function evaluateTendonFlag(asymCm, stiffness, minCm) {
 
 export async function mount(container, ctx = {}) {
   unmount();
+  activeMountToken += 1;
+  const myMountToken = activeMountToken;
   activeContainer = container;
   const doc = ctx.doc ?? undefined;
   const storage = ctx.storageImpl ?? null;
 
-  let logs = readLocalArray(LOGS_KEY, storage);
+  let logs = readTestHistory("wblt", storage);
   const last = logs[0] || null;
 
   const inputL = /** @type {HTMLInputElement} */ (
@@ -73,9 +86,25 @@ export async function mount(container, ctx = {}) {
     })
   );
 
+  const icuStatusBadge = h("span", { __doc: doc, className: "readiness-icu-pill" });
+  const btnSyncHistory = /** @type {HTMLButtonElement} */ (
+    h("button", { __doc: doc, type: "button", className: "btn btn-ghost btn-sm" }, "↻ Sync Intervals")
+  );
   const metricsBox = h("div", { __doc: doc, className: "native-kpi-row" });
   const feedbackEl = h("p", { __doc: doc, className: "native-feedback", "aria-live": "polite" });
   const historyList = h("ul", { __doc: doc, className: "native-history-list" });
+
+  function updateIcuBadge() {
+    const creds = resolveIntervalsCredentials({ localConfigKey: LOCAL_CFG_KEY, storageImpl: storage });
+    if (creds.configured) {
+      const originLabel = creds.source === "vault" ? "Coffre-fort" : creds.source === "local" ? "Config locale" : "Mixte";
+      icuStatusBadge.dataset.tone = "ok";
+      icuStatusBadge.textContent = `Intervals : prêt (${originLabel})`;
+    } else {
+      icuStatusBadge.dataset.tone = "warn";
+      icuStatusBadge.textContent = "Intervals : local seul";
+    }
+  }
 
   function computeMetrics() {
     const l = Number(inputL.value);
@@ -195,6 +224,10 @@ export async function mount(container, ctx = {}) {
           navigatorImpl: ctx.navigatorImpl,
         });
 
+        if (syncRes.intervals.ok) {
+          recordConfirmedIntervalsEntry("wblt", entry, storage);
+          refreshIntervalsHistory({ announce: false }).catch(() => {});
+        }
         const fb = formatReadinessFeedback(`WBLT Δ ${m.asym.toFixed(1)} cm (Tendon ${m.flag})`, syncRes);
         feedbackEl.dataset.tone = fb.tone;
         feedbackEl.textContent = fb.text;
@@ -211,6 +244,7 @@ export async function mount(container, ctx = {}) {
       h("div", { __doc: doc, className: "field" }, h("label", { __doc: doc, for: "wbltRightInput" }, "Cheville Droite (cm)"), inputR),
       h("div", { __doc: doc, className: "field" }, h("label", { __doc: doc, for: "wbltStiffInput" }, "Raideur Achille (1 = souple, 5 = raide)"), inputStiff)
     ),
+    h("div", { __doc: doc, className: "readiness-status-strip" }, icuStatusBadge, btnSyncHistory),
     metricsBox,
     h(
       "div",
@@ -263,24 +297,79 @@ export async function mount(container, ctx = {}) {
       decimals: 1,
       getValue: (item) => item?.asym,
     },
-    getData: () => {
-      logs = readLocalArray(LOGS_KEY, storage);
-      return logs;
-    },
+    getData: () => readIntervalsChartHistory("wblt", storage),
     getValue: (item) => {
       const l = Number(item?.left);
       const r = Number(item?.right);
       return Number.isFinite(l) && Number.isFinite(r) ? Math.min(l, r) : null;
     },
-    emptyMessage: "Enregistre au moins 2 mesures WBLT pour visualiser l'évolution de ta dorsiflexion.",
+    sourceLabel: "Source : Intervals.icu",
+    emptyMessage: "Aucune mesure WBLT sur Intervals.icu. Clique sur « ↻ Sync Intervals » ou configure tes clés.",
     bridge: ctx.bridge ?? null,
     doc,
   });
+
+  async function refreshIntervalsHistory({ announce = false } = {}) {
+    btnSyncHistory.disabled = true;
+    const bundle = typeof ctx.getBundle === "function" ? ctx.getBundle() : null;
+    const res = await syncTestHistoryFromIntervals("wblt", {
+      storageImpl: storage,
+      fetchImpl: ctx.fetchImpl,
+      navigatorImpl: ctx.navigatorImpl,
+      bundleDaily: bundle?.cockpit_today?.daily_28d ?? null,
+      localConfigKey: LOCAL_CFG_KEY,
+      bridge: ctx.bridge ?? null,
+    });
+    if (myMountToken !== activeMountToken) return res;
+    btnSyncHistory.disabled = false;
+    logs = res.entries;
+    updateIcuBadge();
+    renderPreview();
+    renderHistory();
+    activeHistoryWidget?.update();
+    if (announce) {
+      feedbackEl.dataset.tone = res.ok ? "ok" : res.offline || res.skipped ? "warn" : "error";
+      feedbackEl.textContent = res.message;
+    }
+    return res;
+  }
+
+  btnSyncHistory.addEventListener("click", () => {
+    refreshIntervalsHistory({ announce: true }).catch(() => {});
+  });
+
+  updateIcuBadge();
   renderPreview();
   renderHistory();
+  refreshIntervalsHistory({ announce: false }).catch(() => {});
+
+  if (ctx.bridge && typeof ctx.bridge.subscribe === "function") {
+    unsubscribeBridge = ctx.bridge.subscribe((msg) => {
+      if (myMountToken !== activeMountToken) return;
+      if (
+        msg?.type === HUB_EVENTS.LEDGER_UPDATED ||
+        msg?.type === HUB_EVENTS.SNAPSHOT_UPDATED ||
+        msg?.type === HUB_EVENTS.VAULT_UPDATED
+      ) {
+        logs = readTestHistory("wblt", storage);
+        updateIcuBadge();
+        renderPreview();
+        renderHistory();
+      }
+    });
+  }
 }
 
 export function unmount() {
+  activeMountToken += 1;
+  if (unsubscribeBridge) {
+    try {
+      unsubscribeBridge();
+    } catch {
+      // ignore
+    }
+    unsubscribeBridge = null;
+  }
   if (activeHistoryWidget) {
     activeHistoryWidget.destroy();
     activeHistoryWidget = null;

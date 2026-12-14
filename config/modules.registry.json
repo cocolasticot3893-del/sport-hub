@@ -59,6 +59,19 @@
       "description": "Dorsiflexion WBLT G/D, asymétrie et raideur matinale du tendon d'Achille."
     },
     {
+      "id": "bilan-soir",
+      "tab": "readiness",
+      "name": "Bilan du soir",
+      "shortLabel": "Soir",
+      "icon": "🌙",
+      "axis": "evening",
+      "kind": "native",
+      "nativeModule": "./modules/readiness/bilan-soir/view.js",
+      "enabled": true,
+      "domain": "Bilan vespéral",
+      "description": "Questionnaire vespéral 11 champs : sRPE, charge cognitive UA, stress, nutrition et pré-sommeil."
+    },
+    {
       "id": "webstrength",
       "tab": "seances",
       "name": "WebStrength",

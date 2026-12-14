@@ -236,7 +236,8 @@ export function mountTestHistoryWidget(
     getData = () => [],
     getValue = (item) => item?.value,
     getDate = undefined,
-    emptyMessage = "Enregistre au moins 2 mesures pour afficher la courbe d'évolution.",
+    sourceLabel = "Source : Intervals.icu",
+    emptyMessage = "Aucune donnée Intervals.icu synchronisée. Clique sur « ↻ Sync Intervals » ou configure tes clés dans Paramètres.",
     defaultWindow = 30,
     height = 196,
     bridge = null,
@@ -398,9 +399,11 @@ export function mountTestHistoryWidget(
     });
 
     const periodLabel = activeWindow > 0 ? `${activeWindow}j` : "Tout";
-    metaEl.textContent = subtitle
-      ? `${subtitle} · ${filtered.length} pt${filtered.length > 1 ? "s" : ""} (${periodLabel})`
-      : `${filtered.length} pt${filtered.length > 1 ? "s" : ""} (${periodLabel})`;
+    const metaParts = [];
+    if (subtitle) metaParts.push(subtitle);
+    if (sourceLabel) metaParts.push(sourceLabel);
+    metaParts.push(`${filtered.length} pt${filtered.length > 1 ? "s" : ""} (${periodLabel})`);
+    metaEl.textContent = metaParts.join(" · ");
 
     renderKpis(metrics);
 
@@ -408,12 +411,12 @@ export function mountTestHistoryWidget(
       clearEl(chartHost);
       let msg = emptyMessage;
       if (filtered.length === 0 && allPoints.length > 0 && activeWindow > 0) {
-        msg = `Aucune mesure sur les ${activeWindow} derniers jours (${allPoints.length} mesure${allPoints.length > 1 ? "s" : ""} au total) — sélectionne « Tout ».`;
+        msg = `Aucune mesure Intervals.icu sur les ${activeWindow} derniers jours (${allPoints.length} mesure${allPoints.length > 1 ? "s" : ""} au total) — sélectionne « Tout ».`;
       } else if (filtered.length === 1) {
-        msg = `1 mesure enregistrée (${fmtVal(filtered[0].value, decimals, unit)}) — ajoute une 2e mesure pour tracer la courbe d'évolution.`;
+        msg = `1 mesure Intervals.icu (${fmtVal(filtered[0].value, decimals, unit)}) — synchronise ou ajoute une 2e mesure sur Intervals.icu pour tracer la courbe.`;
       }
       chartHost.appendChild(h("p", { __doc: doc, className: "hub-chart-empty" }, msg));
-      footnoteEl.textContent = "";
+      footnoteEl.textContent = sourceLabel || "";
       return;
     }
 
@@ -477,7 +480,9 @@ export function mountTestHistoryWidget(
       doc,
     });
 
-    const footParts = ["Survoler ou toucher un point pour inspecter la mesure"];
+    const footParts = [];
+    if (sourceLabel) footParts.push(sourceLabel);
+    footParts.push("Survoler ou toucher un point pour inspecter la mesure");
     if (metrics.deltaBaseline !== null) {
       footParts.push(`Écart vs moy. : ${fmtDelta(metrics.deltaBaseline, decimals, unit)}`);
     }

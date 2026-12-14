@@ -6,7 +6,13 @@
  */
 
 import { clearEl, h, safeJsonParse } from "../../../shared/dom.js";
+import { HUB_EVENTS } from "../../../shared/hubBridge.js";
 import { formatPlayerClock, getSessionPlayer, PLAYER_STATUS } from "../../../shared/sessionPlayer.js";
+import {
+  readIntervalsChartHistory,
+  readTestHistory,
+  syncTestHistoryFromIntervals,
+} from "../../../shared/testHistorySync.js";
 import { mountTestHistoryWidget } from "../../../shared/testHistoryWidget.js";
 
 const LOGS_KEY = "t6t7_logs";
@@ -23,8 +29,11 @@ const T6T7_PHASES = Object.freeze([
 let activeContainer = null;
 /** @type {(() => void) | null} */
 let unsubscribePlayer = null;
+/** @type {(() => void) | null} */
+let unsubscribeBridge = null;
 /** @type {{ update: () => void, destroy: () => void } | null} */
 let activeHistoryWidget = null;
+let activeMountToken = 0;
 
 function getStorage(storageImpl) {
   if (storageImpl && typeof storageImpl.getItem === "function") return storageImpl;
@@ -80,14 +89,20 @@ function buildIcsContent(reminderTime = "18:30") {
 
 export async function mount(container, ctx = {}) {
   unmount();
+  activeMountToken += 1;
+  const myMountToken = activeMountToken;
   activeContainer = container;
   const doc = ctx.doc ?? undefined;
   const storage = ctx.storageImpl ?? null;
   const player = ctx.sessionPlayer || getSessionPlayer();
 
-  let logs = readJson(LOGS_KEY, [], storage);
+  let logs = readTestHistory("t6t7", storage);
   if (!Array.isArray(logs)) logs = [];
   const settings = readJson(SETTINGS_KEY, { reminderTime: "18:30", voice: false }, storage);
+
+  const btnSyncHistory = /** @type {HTMLButtonElement} */ (
+    h("button", { __doc: doc, type: "button", className: "btn btn-ghost btn-sm" }, "↻ Sync Intervals")
+  );
 
   const clockEl = h("div", { __doc: doc, className: "t6-clock tabular-nums" }, "06:00");
   const phaseEl = h("p", { __doc: doc, className: "native-meta-line" }, "4 blocs × 90 s — décompression thoracique complète.");
@@ -142,6 +157,7 @@ export async function mount(container, ctx = {}) {
     }
     feedbackEl.dataset.tone = "ok";
     feedbackEl.textContent = "Reset T6-T7 enregistré (historique + outbox SportCore).";
+    ctx.bridge?.notifyLedgerUpdated?.({ sourceModule: "reset-t6t7" });
     ctx.onReadinessUpdated?.();
   }
 
@@ -190,7 +206,8 @@ export async function mount(container, ctx = {}) {
         h("button", { __doc: doc, type: "button", className: "btn btn-primary", onClick: startProtocol }, "▶ Lancer 6 min"),
         h("button", { __doc: doc, type: "button", className: "btn", onClick: () => player.pause() }, "⏸ Pause"),
         h("button", { __doc: doc, type: "button", className: "btn", onClick: () => player.skipPhase() }, "⏭ Bloc suiv."),
-        h("button", { __doc: doc, type: "button", className: "btn btn-ghost", onClick: () => logMobilityDone(360) }, "✓ Valider fait")
+        h("button", { __doc: doc, type: "button", className: "btn btn-ghost", onClick: () => logMobilityDone(360) }, "✓ Valider fait"),
+        btnSyncHistory
       ),
       feedbackEl
     ),
@@ -248,17 +265,52 @@ export async function mount(container, ctx = {}) {
       mode: "mean",
       getValue: (item) => item?.durationSec ?? 360,
     },
-    getData: () => {
-      const fresh = readJson(LOGS_KEY, [], storage);
-      logs = Array.isArray(fresh) ? fresh : [];
-      return logs;
-    },
+    getData: () => readIntervalsChartHistory("t6t7", storage),
     getValue: (item) => item?.relief,
-    emptyMessage: "Enregistre au moins 2 séances Reset T6-T7 pour suivre l'évolution de ton soulagement thoracique.",
+    sourceLabel: "Source : Intervals.icu",
+    emptyMessage: "Aucune mesure Reset T6-T7 sur Intervals.icu. Clique sur « ↻ Sync Intervals » ou configure tes clés.",
     bridge: ctx.bridge ?? null,
     doc,
   });
+
+  async function refreshIntervalsHistory({ announce = false } = {}) {
+    btnSyncHistory.disabled = true;
+    const bundle = typeof ctx.getBundle === "function" ? ctx.getBundle() : null;
+    const res = await syncTestHistoryFromIntervals("t6t7", {
+      storageImpl: storage,
+      fetchImpl: ctx.fetchImpl,
+      navigatorImpl: ctx.navigatorImpl,
+      bundleDaily: bundle?.cockpit_today?.daily_28d ?? null,
+      bridge: ctx.bridge ?? null,
+    });
+    if (myMountToken !== activeMountToken) return res;
+    btnSyncHistory.disabled = false;
+    logs = res.entries;
+    renderHistory();
+    activeHistoryWidget?.update();
+    if (announce) {
+      feedbackEl.dataset.tone = res.ok ? "ok" : res.offline || res.skipped ? "warn" : "error";
+      feedbackEl.textContent = res.message;
+    }
+    return res;
+  }
+
+  btnSyncHistory.addEventListener("click", () => {
+    refreshIntervalsHistory({ announce: true }).catch(() => {});
+  });
+
   renderHistory();
+  refreshIntervalsHistory({ announce: false }).catch(() => {});
+
+  if (ctx.bridge && typeof ctx.bridge.subscribe === "function") {
+    unsubscribeBridge = ctx.bridge.subscribe((msg) => {
+      if (myMountToken !== activeMountToken) return;
+      if (msg?.type === HUB_EVENTS.LEDGER_UPDATED || msg?.type === HUB_EVENTS.SNAPSHOT_UPDATED) {
+        logs = readTestHistory("t6t7", storage);
+        renderHistory();
+      }
+    });
+  }
 
   unsubscribePlayer = player.subscribe((snap) => {
     const isMine = snap.moduleId === "reset-t6t7" && (snap.status === PLAYER_STATUS.RUNNING || snap.status === PLAYER_STATUS.PAUSED);
@@ -274,9 +326,18 @@ export async function mount(container, ctx = {}) {
 }
 
 export function unmount() {
+  activeMountToken += 1;
   if (unsubscribePlayer) {
     unsubscribePlayer();
     unsubscribePlayer = null;
+  }
+  if (unsubscribeBridge) {
+    try {
+      unsubscribeBridge();
+    } catch {
+      // ignore
+    }
+    unsubscribeBridge = null;
   }
   if (activeHistoryWidget) {
     activeHistoryWidget.destroy();

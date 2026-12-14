@@ -8,6 +8,13 @@
  */
 
 import { clearEl, h } from "../../../shared/dom.js";
+import { HUB_EVENTS } from "../../../shared/hubBridge.js";
+import {
+  readIntervalsChartHistory,
+  readTestHistory,
+  recordConfirmedIntervalsEntry,
+  syncTestHistoryFromIntervals,
+} from "../../../shared/testHistorySync.js";
 import { mountTestHistoryWidget } from "../../../shared/testHistoryWidget.js";
 import {
   commitReadinessMeasurement,
@@ -32,6 +39,9 @@ let activeContainer = null;
 let activeHistoryWidget = null;
 /** @type {ReturnType<typeof setInterval> | null} */
 let restTimerId = null;
+/** @type {(() => void) | null} */
+let unsubscribeBridge = null;
+let activeMountToken = 0;
 
 function stopRestTimer() {
   if (restTimerId !== null) {
@@ -89,11 +99,13 @@ export function evaluateCmjQuality(cvPct, trials) {
 
 export async function mount(container, ctx = {}) {
   unmount();
+  activeMountToken += 1;
+  const myMountToken = activeMountToken;
   activeContainer = container;
   const doc = ctx.doc ?? undefined;
   const storage = ctx.storageImpl ?? null;
 
-  let sessions = readLocalArray(STORAGE_KEY, storage);
+  let sessions = readTestHistory("cmj", storage);
   let inputMode = "ms"; // "ms" | "frames240"
   let restSec = REST_DEFAULT_SEC;
   let lastSavedPayload = null;
@@ -142,6 +154,9 @@ export async function mount(container, ctx = {}) {
 
   const qcBadge = h("span", { __doc: doc, className: "readiness-qc-pill", dataset: { tone: "muted" } }, "En attente d'essais");
   const icuStatusBadge = h("span", { __doc: doc, className: "readiness-icu-pill" });
+  const btnSyncHistory = /** @type {HTMLButtonElement} */ (
+    h("button", { __doc: doc, type: "button", className: "btn btn-ghost btn-sm" }, "↻ Sync Intervals")
+  );
   const btnOpenKeys = /** @type {HTMLButtonElement} */ (
     h("button", { __doc: doc, type: "button", className: "btn btn-ghost btn-sm" }, "⚙ Clés")
   );
@@ -192,6 +207,35 @@ export async function mount(container, ctx = {}) {
       feedbackEl.dataset.tone = "warn";
       feedbackEl.textContent = "Ouvre ⚙ Paramètres dans la barre haute pour configurer Intervals.icu.";
     }
+  });
+
+  async function refreshIntervalsHistory({ announce = false } = {}) {
+    btnSyncHistory.disabled = true;
+    const bundle = typeof ctx.getBundle === "function" ? ctx.getBundle() : null;
+    const res = await syncTestHistoryFromIntervals("cmj", {
+      storageImpl: storage,
+      fetchImpl: ctx.fetchImpl,
+      navigatorImpl: ctx.navigatorImpl,
+      bundleDaily: bundle?.cockpit_today?.daily_28d ?? null,
+      localConfigKey: LOCAL_ICU_KEY,
+      bridge: ctx.bridge ?? null,
+    });
+    if (myMountToken !== activeMountToken) return res;
+    btnSyncHistory.disabled = false;
+    sessions = res.entries;
+    updateIcuBadge();
+    renderPreview();
+    renderHistory();
+    activeHistoryWidget?.update();
+    if (announce) {
+      feedbackEl.dataset.tone = res.ok ? "ok" : res.offline || res.skipped ? "warn" : "error";
+      feedbackEl.textContent = res.message;
+    }
+    return res;
+  }
+
+  btnSyncHistory.addEventListener("click", () => {
+    refreshIntervalsHistory({ announce: true }).catch(() => {});
   });
 
   function updateRestUi() {
@@ -330,7 +374,15 @@ export async function mount(container, ctx = {}) {
     retryIcuBtn.disabled = false;
     feedbackEl.dataset.tone = res.ok ? "ok" : res.offline || res.skipped ? "warn" : "error";
     feedbackEl.textContent = res.message;
-    if (res.ok) retryIcuBtn.hidden = true;
+    if (res.ok) {
+      retryIcuBtn.hidden = true;
+      const latestEntry = sessions.find((s) => s.date === lastSavedDate);
+      if (latestEntry) {
+        recordConfirmedIntervalsEntry("cmj", latestEntry, storage);
+        activeHistoryWidget?.update();
+      }
+      refreshIntervalsHistory({ announce: false }).catch(() => {});
+    }
   });
 
   for (const el of [ft1, ft2, ft3, tttInput]) {
@@ -411,6 +463,10 @@ export async function mount(container, ctx = {}) {
         feedbackEl.dataset.tone = fb.tone;
         feedbackEl.textContent = fb.text;
         retryIcuBtn.hidden = Boolean(syncRes.intervals.ok);
+        if (syncRes.intervals.ok) {
+          recordConfirmedIntervalsEntry("cmj", entry, storage);
+          refreshIntervalsHistory({ announce: false }).catch(() => {});
+        }
         updateIcuBadge();
         renderPreview();
         renderHistory();
@@ -432,7 +488,7 @@ export async function mount(container, ctx = {}) {
       h("div", { __doc: doc, className: "field" }, lbl3, ft3),
       h("div", { __doc: doc, className: "field" }, h("label", { __doc: doc, for: "cmjTtt" }, "Contraction CT (ms, opt.)"), tttInput)
     ),
-    h("div", { __doc: doc, className: "readiness-status-strip" }, qcBadge, icuStatusBadge, btnOpenKeys),
+    h("div", { __doc: doc, className: "readiness-status-strip" }, qcBadge, icuStatusBadge, btnSyncHistory, btnOpenKeys),
     metricsBox,
     h("div", { __doc: doc, className: "native-actions" }, submitBtn, retryIcuBtn),
     feedbackEl
@@ -476,12 +532,10 @@ export async function mount(container, ctx = {}) {
       decimals: 1,
       getValue: (item) => item?.cvPct,
     },
-    getData: () => {
-      sessions = readLocalArray(STORAGE_KEY, storage);
-      return sessions;
-    },
+    getData: () => readIntervalsChartHistory("cmj", storage),
     getValue: (item) => item?.jhMean,
-    emptyMessage: "Enregistre au moins 2 séances CMJ pour tracer ta progression neuromusculaire.",
+    sourceLabel: "Source : Intervals.icu",
+    emptyMessage: "Aucune mesure CMJ sur Intervals.icu. Clique sur « ↻ Sync Intervals » ou configure tes clés.",
     bridge: ctx.bridge ?? null,
     doc,
   });
@@ -489,10 +543,36 @@ export async function mount(container, ctx = {}) {
   updateRestUi();
   renderPreview();
   renderHistory();
+  refreshIntervalsHistory({ announce: false }).catch(() => {});
+
+  if (ctx.bridge && typeof ctx.bridge.subscribe === "function") {
+    unsubscribeBridge = ctx.bridge.subscribe((msg) => {
+      if (myMountToken !== activeMountToken) return;
+      if (
+        msg?.type === HUB_EVENTS.LEDGER_UPDATED ||
+        msg?.type === HUB_EVENTS.SNAPSHOT_UPDATED ||
+        msg?.type === HUB_EVENTS.VAULT_UPDATED
+      ) {
+        sessions = readTestHistory("cmj", storage);
+        updateIcuBadge();
+        renderPreview();
+        renderHistory();
+      }
+    });
+  }
 }
 
 export function unmount() {
+  activeMountToken += 1;
   stopRestTimer();
+  if (unsubscribeBridge) {
+    try {
+      unsubscribeBridge();
+    } catch {
+      // ignore
+    }
+    unsubscribeBridge = null;
+  }
   if (activeHistoryWidget) {
     activeHistoryWidget.destroy();
     activeHistoryWidget = null;
