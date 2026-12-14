@@ -1879,3 +1879,127 @@ body.hub-focus-mode .pvt-pad {
     font-size: 14.5px;
   }
 }
+
+/* Courbes historiques & métriques synthétiques des tests (shared/testHistoryWidget.js) */
+.history-widget-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.history-title-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.history-window-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 3px;
+}
+
+.history-window-btn {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+  padding: 5px 9px;
+  border-radius: 7px;
+  cursor: pointer;
+  min-height: 28px;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.history-window-btn:hover {
+  color: var(--text);
+}
+
+.history-window-btn[data-active="true"] {
+  background: var(--accent-soft, rgba(229, 107, 78, 0.18));
+  color: var(--text);
+  box-shadow: inset 0 0 0 1px rgba(229, 107, 78, 0.55);
+}
+
+.history-kpi-strip {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(112px, 1fr));
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.history-kpi-card {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.history-kpi-card[data-tone="ok"] .native-kpi-value {
+  color: #34d399;
+}
+
+.history-kpi-card[data-tone="warn"] .native-kpi-value {
+  color: #f59e0b;
+}
+
+.history-kpi-sub {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.history-chart-host {
+  margin-top: 6px;
+}
+
+.history-footnote {
+  margin: 4px 0 0;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.cockpit-trend-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.cockpit-trend-tab {
+  appearance: none;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 600;
+  padding: 6px 11px;
+  border-radius: 9px;
+  cursor: pointer;
+  min-height: 32px;
+}
+
+.cockpit-trend-tab[data-active="true"] {
+  background: var(--accent-soft, rgba(229, 107, 78, 0.18));
+  border-color: rgba(229, 107, 78, 0.65);
+  color: var(--text);
+}
+
+@media (max-width: 640px) {
+  .history-kpi-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+  }
+
+  .history-window-btn {
+    padding: 5px 8px;
+    font-size: 11.5px;
+  }
+}

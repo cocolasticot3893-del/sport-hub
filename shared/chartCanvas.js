@@ -142,6 +142,8 @@ export function mountLineChart(
   {
     series = [],
     bands = [],
+    referenceLines = [],
+    showPoints = false,
     height = 240,
     maxPoints = 600,
     formatX = (x) => String(Math.round(x)),
@@ -201,6 +203,12 @@ export function mountLineChart(
   for (const b of bands) {
     if (Number.isFinite(b.yMin) && b.yMin < yMin) yMin = b.yMin;
     if (Number.isFinite(b.yMax) && b.yMax > yMax) yMax = b.yMax;
+  }
+  for (const r of referenceLines) {
+    if (r && typeof r.y === "number" && Number.isFinite(r.y)) {
+      if (r.y < yMin) yMin = r.y;
+      if (r.y > yMax) yMax = r.y;
+    }
   }
 
   if (!Number.isFinite(xMin) || !Number.isFinite(yMin)) {
@@ -281,19 +289,56 @@ export function mountLineChart(
       ctx.fillText(formatX(xVal), Math.max(padL, px - 18), cssH - 6);
     }
 
-    // Courbes
+    // Lignes de référence horizontales (baseline / moyenne / cible)
+    for (const ref of referenceLines) {
+      if (!ref || typeof ref.y !== "number" || !Number.isFinite(ref.y)) continue;
+      const py = toPxY(ref.y);
+      ctx.save();
+      ctx.strokeStyle = ref.color || "rgba(149, 166, 191, 0.7)";
+      ctx.lineWidth = 1.1;
+      ctx.setLineDash([4, 4]);
+      ctx.beginPath();
+      ctx.moveTo(padL, py);
+      ctx.lineTo(cssW - padR, py);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      if (ref.label) {
+        ctx.fillStyle = ref.color || "#95A6BF";
+        ctx.font = "10px ui-monospace, SFMono-Regular, Menlo, monospace";
+        ctx.fillText(ref.label, padL + 6, Math.max(padT + 10, py - 4));
+      }
+      ctx.restore();
+    }
+
+    // Courbes + marqueurs de points optionnels
     for (const s of prepared) {
       if (s.points.length === 0) continue;
       ctx.strokeStyle = s.color;
-      ctx.lineWidth = 1.8;
-      ctx.beginPath();
-      for (let i = 0; i < s.points.length; i += 1) {
-        const px = toPxX(s.points[i].x);
-        const py = toPxY(s.points[i].y);
-        if (i === 0) ctx.moveTo(px, py);
-        else ctx.lineTo(px, py);
+      ctx.lineWidth = 2;
+      if (s.points.length > 1) {
+        ctx.beginPath();
+        for (let i = 0; i < s.points.length; i += 1) {
+          const px = toPxX(s.points[i].x);
+          const py = toPxY(s.points[i].y);
+          if (i === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
+        ctx.stroke();
       }
-      ctx.stroke();
+      const drawDots =
+        showPoints === true ||
+        s.points.length === 1 ||
+        (showPoints === "auto" && s.points.length <= 45);
+      if (drawDots) {
+        ctx.fillStyle = s.color;
+        for (let i = 0; i < s.points.length; i += 1) {
+          const px = toPxX(s.points[i].x);
+          const py = toPxY(s.points[i].y);
+          ctx.beginPath();
+          ctx.arc(px, py, 3, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
     }
 
     // Curseur interactif
@@ -307,7 +352,8 @@ export function mountLineChart(
       ctx.lineTo(px, padT + plotH);
       ctx.stroke();
 
-      const parts = [formatX(targetX)];
+      let snappedX = targetX;
+      const nearestBySeries = [];
       for (const s of prepared) {
         if (s.points.length === 0) continue;
         let nearest = s.points[0];
@@ -319,6 +365,23 @@ export function mountLineChart(
             nearest = s.points[i];
           }
         }
+        nearestBySeries.push({ s, nearest });
+      }
+      if (nearestBySeries.length > 0) {
+        snappedX = nearestBySeries[0].nearest.x;
+      }
+
+      const parts = [formatX(snappedX)];
+      for (const { s, nearest } of nearestBySeries) {
+        const npx = toPxX(nearest.x);
+        const npy = toPxY(nearest.y);
+        ctx.fillStyle = s.color;
+        ctx.beginPath();
+        ctx.arc(npx, npy, 4.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = "#F1F5FA";
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
         parts.push(`${s.label}: ${formatY(nearest.y)}${s.unit ? ` ${s.unit}` : ""}`);
       }
       tooltipEl.hidden = false;
@@ -336,6 +399,10 @@ export function mountLineChart(
   }
 
   const onMouseMove = (ev) => handlePointer(ev.clientX);
+  const onClick = (ev) => handlePointer(ev.clientX);
+  const onTouchStart = (ev) => {
+    if (ev.touches && ev.touches[0]) handlePointer(ev.touches[0].clientX);
+  };
   const onTouchMove = (ev) => {
     if (ev.touches && ev.touches[0]) handlePointer(ev.touches[0].clientX);
   };
@@ -345,7 +412,9 @@ export function mountLineChart(
   };
 
   canvas.addEventListener("mousemove", onMouseMove);
-  canvas.addEventListener("touchmove", onTouchMove);
+  canvas.addEventListener("click", onClick);
+  canvas.addEventListener("touchstart", onTouchStart, { passive: true });
+  canvas.addEventListener("touchmove", onTouchMove, { passive: true });
   canvas.addEventListener("mouseleave", onLeave);
 
   /** @type {ResizeObserver | null} */
@@ -373,6 +442,8 @@ export function mountLineChart(
         resizeObserver = null;
       }
       canvas.removeEventListener?.("mousemove", onMouseMove);
+      canvas.removeEventListener?.("click", onClick);
+      canvas.removeEventListener?.("touchstart", onTouchStart);
       canvas.removeEventListener?.("touchmove", onTouchMove);
       canvas.removeEventListener?.("mouseleave", onLeave);
       clearEl(hostEl);

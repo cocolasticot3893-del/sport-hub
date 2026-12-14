@@ -202,8 +202,8 @@ describe("sw.js & garde-fous Qualité/Sécurité", () => {
     assert.match(swSource, /caches\.delete\s*\(/);
   });
 
-  it("utilise CACHE_VERSION sport-hub-v20 stratifié en 2 paliers (< 260 Ko Palier 0) et couvre 100 % des assets runtime", () => {
-    assert.match(swSource, /const\s+CACHE_VERSION\s*=\s*"sport-hub-v20"\s*;/);
+  it("utilise CACHE_VERSION sport-hub-v21 stratifié en 2 paliers (< 260 Ko Palier 0) et couvre 100 % des assets runtime", () => {
+    assert.match(swSource, /const\s+CACHE_VERSION\s*=\s*"sport-hub-v21"\s*;/);
     const t0Match = swSource.match(/const\s+TIER0_ASSETS\s*=\s*\[([\s\S]*?)\];/);
     const t1Match = swSource.match(/const\s+TIER1_ASSETS\s*=\s*\[([\s\S]*?)\];/);
     assert.ok(t0Match, "TIER0_ASSETS introuvable dans sw.js");
@@ -2085,6 +2085,142 @@ describe("Amélioration Readiness Mobile — CMJ Ledger/Bridge, Fallback Vault, 
     });
     neuroView.unmount();
     assert.equal(focusStates.at(-1), false, "neuroView.unmount() doit toujours désactiver le mode focus");
+  });
+});
+
+describe("Courbes historiques & métriques synthétiques des tests (shared/testHistoryWidget.js)", () => {
+  it("calcule correctement les métriques historiques (fenêtres 14j/30j/90j/Tout, sens normal et inversé)", async () => {
+    const {
+      normalizeHistoryEntries,
+      filterPointsByWindow,
+      computeHistoryMetrics,
+    } = await import("../shared/testHistoryWidget.js");
+
+    const nowMs = Date.UTC(2026, 11, 14, 12, 0, 0); // 2026-12-14
+    const raw = [
+      { date: "2026-12-14", jhMean: 41.2, cvPct: 1.8 },
+      { date: "2026-12-08", jhMean: 39.0, cvPct: 2.4 },
+      { date: "2026-11-20", jhMean: 38.0, cvPct: 3.0 },
+      { date: "2026-08-01", jhMean: 35.0, cvPct: 2.0 },
+    ];
+
+    const normalized = normalizeHistoryEntries(raw, { getValue: (x) => x.jhMean });
+    assert.equal(normalized.length, 4);
+    assert.equal(normalized[0].dateLabel, "2026-08-01");
+    assert.equal(normalized[3].dateLabel, "2026-12-14");
+
+    assert.equal(filterPointsByWindow(normalized, 14, nowMs).length, 2);
+    assert.equal(filterPointsByWindow(normalized, 30, nowMs).length, 3);
+    assert.equal(filterPointsByWindow(normalized, 90, nowMs).length, 3);
+    assert.equal(filterPointsByWindow(normalized, 0, nowMs).length, 4);
+
+    const m30 = computeHistoryMetrics(filterPointsByWindow(normalized, 30, nowMs), {
+      lowerIsBetter: false,
+      secondaryValues: [3.0, 2.4, 1.8],
+    });
+    assert.equal(m30.count, 3);
+    assert.equal(m30.latest, 41.2);
+    assert.equal(m30.best, 41.2);
+    assert.ok(Math.abs(m30.deltaPrev - 2.2) < 1e-6);
+    assert.equal(m30.trend, "up");
+    assert.equal(m30.trendTone, "ok");
+    assert.equal(m30.secondaryLatest, 1.8);
+    assert.ok(Math.abs(m30.secondaryMean - 2.4) < 1e-6);
+
+    // Sens inversé (ex: Neuro PVT-B en ms : baisse = amélioration)
+    const pvtPts = normalizeHistoryEntries(
+      [
+        { date: "2026-12-10", pvtMedian: 265 },
+        { date: "2026-12-14", pvtMedian: 235 },
+      ],
+      { getValue: (x) => x.pvtMedian }
+    );
+    const mPvt = computeHistoryMetrics(pvtPts, { lowerIsBetter: true, targetValue: 260 });
+    assert.equal(mPvt.best, 235);
+    assert.equal(mPvt.deltaPrev, -30);
+    assert.equal(mPvt.trend, "down");
+    assert.equal(mPvt.trendTone, "ok");
+    assert.equal(mPvt.deltaTarget, -25);
+  });
+
+  it("affiche un état vide explicite (0 ou 1 mesure) et se met à jour en direct à l'ajout d'une mesure et via hubBridge", async () => {
+    const { mountTestHistoryWidget } = await import("../shared/testHistoryWidget.js");
+    const doc = createMinimalDocument();
+    const host = doc.createElement("div");
+    const bridge = createHubBridge({ source: "test-history", BroadcastChannelImpl: null, windowImpl: null });
+    const nowMs = Date.UTC(2026, 11, 14, 12, 0, 0);
+
+    let data = [];
+    const widget = mountTestHistoryWidget(host, {
+      title: "Test CMJ",
+      unit: "cm",
+      decimals: 1,
+      getData: () => data,
+      getValue: (x) => x.jhMean,
+      emptyMessage: "Aucune mesure CMJ disponible.",
+      bridge,
+      nowProvider: () => nowMs,
+      doc,
+    });
+
+    assert.ok(host.textContent.includes("Aucune mesure CMJ disponible."));
+
+    // 1 seule mesure -> message explicite
+    data = [{ date: "2026-12-12", jhMean: 38.5 }];
+    widget.update();
+    assert.ok(host.textContent.includes("1 mesure enregistrée"));
+    assert.ok(host.textContent.includes("38.5 cm"));
+
+    // Ajout d'une 2e mesure + notification hubBridge -> courbe Canvas rendue et KPI mis à jour
+    data = [
+      { date: "2026-12-14", jhMean: 40.5 },
+      { date: "2026-12-12", jhMean: 38.5 },
+    ];
+    bridge.notifyLedgerUpdated({ sourceModule: "cmj" });
+    assert.ok(host.textContent.includes("40.5 cm"));
+    assert.ok(host.textContent.includes("+2.0 cm"));
+    assert.ok(!host.textContent.includes("1 mesure enregistrée"));
+
+    // Nettoyage complet au destroy()
+    widget.destroy();
+    assert.equal(host.children.length, 0);
+    bridge.close();
+  });
+
+  it("met à jour la courbe dans handgrip/view.js et respecte les garde-fous DOM/CSS/SW", async () => {
+    const widgetSrc = readUtf8("shared/testHistoryWidget.js");
+    assert.doesNotMatch(widgetSrc, /\.innerHTML\s*=/);
+    assert.doesNotMatch(widgetSrc, /\.outerHTML\s*=/);
+    assert.doesNotMatch(widgetSrc, /\son[a-z]+\s*=\s*["']/i);
+
+    const swSrc = readUtf8("sw.js");
+    assert.match(swSrc, /\.\/shared\/testHistoryWidget\.js/);
+
+    const css = readUtf8("styles.css");
+    assert.equal(/\.history-widget-[^{]*\{[^}]*overflow:\s*hidden/.test(css), false);
+
+    // Vérifie le montage + démontage propre d'une vue Readiness enrichie avec historique existant
+    const doc = createMinimalDocument();
+    const host = doc.createElement("div");
+    const store = new Map();
+    const storage = {
+      getItem: (k) => (store.has(k) ? store.get(k) : null),
+      setItem: (k, v) => store.set(k, String(v)),
+      removeItem: (k) => store.delete(k),
+    };
+    storage.setItem(
+      "handgrip_hist_v1",
+      JSON.stringify([
+        { date: "2026-12-14", left: 54.0, right: 55.0, mean: 54.5, asymPct: 1.8 },
+        { date: "2026-12-10", left: 52.0, right: 53.0, mean: 52.5, asymPct: 1.9 },
+      ])
+    );
+    const hgView = await import("../modules/readiness/handgrip/view.js");
+    await hgView.mount(host, { doc, storageImpl: storage });
+    assert.ok(host.textContent.includes("Évolution Handgrip"));
+    assert.ok(host.textContent.includes("54.5 kg"));
+    hgView.unmount();
+    assert.equal(host.children.length, 0);
   });
 });
 

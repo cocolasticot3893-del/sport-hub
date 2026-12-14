@@ -6,16 +6,52 @@
  *   et dans `enqueueUnifiedEvent` (`source_module: "webbreath"`).
  */
 
-import { clearEl, h } from "../../../shared/dom.js";
+import { clearEl, h, safeJsonParse } from "../../../shared/dom.js";
 import { recordInterferenceEvent, getActiveInterferenceLocks } from "../../../shared/ecosystemLedger.js";
 import { formatPlayerClock, getSessionPlayer, PLAYER_STATUS } from "../../../shared/sessionPlayer.js";
+import { mountTestHistoryWidget } from "../../../shared/testHistoryWidget.js";
 import { getAllCatalogExercises } from "./catalog.js";
 import { computeSessionMetrics } from "./engine.js";
+
+const WEBBREATH_HIST_KEY = "webbreath_hist_v1";
 
 /** @type {HTMLElement | null} */
 let activeContainer = null;
 /** @type {(() => void) | null} */
 let unsubscribePlayer = null;
+/** @type {{ update: () => void, destroy: () => void } | null} */
+let activeHistoryWidget = null;
+
+function readBreathHistory(storageImpl) {
+  const ls = storageImpl && typeof storageImpl.getItem === "function"
+    ? storageImpl
+    : typeof globalThis !== "undefined"
+      ? globalThis.localStorage ?? null
+      : null;
+  if (!ls) return [];
+  try {
+    const raw = ls.getItem(WEBBREATH_HIST_KEY);
+    if (!raw) return [];
+    const parsed = safeJsonParse(raw, []);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeBreathHistory(list, storageImpl) {
+  const ls = storageImpl && typeof storageImpl.setItem === "function"
+    ? storageImpl
+    : typeof globalThis !== "undefined"
+      ? globalThis.localStorage ?? null
+      : null;
+  if (!ls) return;
+  try {
+    ls.setItem(WEBBREATH_HIST_KEY, JSON.stringify(list.slice(0, 120)));
+  } catch {
+    // Quota ou stockage restreint
+  }
+}
 
 function buildBreathPhases(exercise, sets = 3, repsPerSet = 10) {
   const phases = [];
@@ -128,7 +164,24 @@ export async function mount(container, ctx = {}) {
       }
     }
 
+    const nowIso = new Date().toISOString();
+    const validBolt = Number.isFinite(boltSec) && boltSec > 0 ? boltSec : null;
+    if (validBolt !== null || loadCmH2o > 0) {
+      const prevHist = readBreathHistory(storage);
+      const entry = {
+        date: nowIso.slice(0, 10),
+        at: nowIso,
+        exerciseId: exercise?.id ?? "breath",
+        name: exercise?.name ?? "WebBreath",
+        boltSec: validBolt,
+        loadCmH2o: loadCmH2o > 0 ? loadCmH2o : null,
+        dyspnea,
+      };
+      writeBreathHistory([entry, ...prevHist], storage);
+    }
+
     renderLocks();
+    activeHistoryWidget?.update();
     feedbackEl.dataset.tone = "ok";
     feedbackEl.textContent = isHeavyRmt
       ? `Séance RMT « ${exercise?.name} » enregistrée (verrou RMT 2h activé avant séance clé vélo).`
@@ -179,6 +232,8 @@ export async function mount(container, ctx = {}) {
     });
   }
 
+  const historyChartHost = h("div", { __doc: doc, className: "native-history-chart-slot" });
+
   const root = h(
     "div",
     { __doc: doc, className: "native-view-stack" },
@@ -219,11 +274,32 @@ export async function mount(container, ctx = {}) {
       ),
       feedbackEl
     ),
+    historyChartHost,
     h("article", { __doc: doc, className: "section-card" }, h("h3", { __doc: doc, className: "section-title" }, "Catalogue respiratoire"), catalogGrid)
   );
 
   clearEl(container);
   container.appendChild(root);
+  activeHistoryWidget = mountTestHistoryWidget(historyChartHost, {
+    title: "📈 Évolution Test BOLT — Tolérance CO₂",
+    subtitle: "Respiration & RMT/K5",
+    unit: "s",
+    decimals: 0,
+    primaryLabel: "Score BOLT",
+    primaryColor: "#5FA8EE",
+    target: { value: 40, label: "Cible 40 s", color: "rgba(52, 211, 153, 0.8)" },
+    secondaryMetric: {
+      label: "Charge RMT",
+      unit: "cmH₂O",
+      decimals: 0,
+      getValue: (item) => item?.loadCmH2o,
+    },
+    getData: () => readBreathHistory(storage),
+    getValue: (item) => item?.boltSec,
+    emptyMessage: "Journalise au moins 2 scores BOLT (s) pour suivre l'évolution de ta tolérance au CO₂.",
+    bridge: ctx.bridge ?? null,
+    doc,
+  });
   renderLocks();
   renderCatalog();
 
@@ -244,6 +320,10 @@ export function unmount() {
   if (unsubscribePlayer) {
     unsubscribePlayer();
     unsubscribePlayer = null;
+  }
+  if (activeHistoryWidget) {
+    activeHistoryWidget.destroy();
+    activeHistoryWidget = null;
   }
   if (activeContainer) {
     clearEl(activeContainer);

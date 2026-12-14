@@ -5,6 +5,7 @@
  */
 
 import { clearEl, h } from "../../../shared/dom.js";
+import { mountTestHistoryWidget } from "../../../shared/testHistoryWidget.js";
 import {
   commitReadinessMeasurement,
   computeLocalZScore,
@@ -18,6 +19,8 @@ const LOGS_KEY = "wblt_logs";
 
 /** @type {HTMLElement | null} */
 let activeContainer = null;
+/** @type {{ update: () => void, destroy: () => void } | null} */
+let activeHistoryWidget = null;
 
 function evaluateTendonFlag(asymCm, stiffness, minCm) {
   if (stiffness >= 4 || asymCm >= 2.0 || minCm < 8.0) return "RED";
@@ -197,6 +200,7 @@ export async function mount(container, ctx = {}) {
         feedbackEl.textContent = fb.text;
         renderPreview();
         renderHistory();
+        activeHistoryWidget?.update();
         ctx.onReadinessUpdated?.();
       },
     },
@@ -228,6 +232,8 @@ export async function mount(container, ctx = {}) {
     form
   );
 
+  const historyChartHost = h("div", { __doc: doc, className: "native-history-chart-slot" });
+
   const histDetails = h(
     "details",
     { __doc: doc, className: "section-card native-module-card native-history-details" },
@@ -236,12 +242,49 @@ export async function mount(container, ctx = {}) {
   );
 
   clearEl(container);
-  container.appendChild(h("div", { __doc: doc, className: "native-view-stack native-view-stack-dense" }, card, histDetails));
+  container.appendChild(
+    h("div", { __doc: doc, className: "native-view-stack native-view-stack-dense" }, card, historyChartHost, histDetails)
+  );
+  activeHistoryWidget = mountTestHistoryWidget(historyChartHost, {
+    title: "📈 Évolution WBLT — Dorsiflexion G/D",
+    subtitle: "Mobilité & Tendon d'Achille",
+    unit: "cm",
+    decimals: 1,
+    primaryLabel: "Min G/D",
+    primaryColor: "#E56B4E",
+    extraSeries: [
+      { label: "Gauche", color: "#5FA8EE", getValue: (item) => item?.left },
+      { label: "Droite", color: "#34D399", getValue: (item) => item?.right },
+    ],
+    target: { value: 9.5, label: "Seuil 9.5 cm", color: "rgba(52, 211, 153, 0.8)" },
+    secondaryMetric: {
+      label: "Asymétrie",
+      unit: "cm",
+      decimals: 1,
+      getValue: (item) => item?.asym,
+    },
+    getData: () => {
+      logs = readLocalArray(LOGS_KEY, storage);
+      return logs;
+    },
+    getValue: (item) => {
+      const l = Number(item?.left);
+      const r = Number(item?.right);
+      return Number.isFinite(l) && Number.isFinite(r) ? Math.min(l, r) : null;
+    },
+    emptyMessage: "Enregistre au moins 2 mesures WBLT pour visualiser l'évolution de ta dorsiflexion.",
+    bridge: ctx.bridge ?? null,
+    doc,
+  });
   renderPreview();
   renderHistory();
 }
 
 export function unmount() {
+  if (activeHistoryWidget) {
+    activeHistoryWidget.destroy();
+    activeHistoryWidget = null;
+  }
   if (activeContainer) {
     clearEl(activeContainer);
     activeContainer = null;

@@ -7,6 +7,7 @@
 
 import { clearEl, h, safeJsonParse } from "../../../shared/dom.js";
 import { formatPlayerClock, getSessionPlayer, PLAYER_STATUS } from "../../../shared/sessionPlayer.js";
+import { mountTestHistoryWidget } from "../../../shared/testHistoryWidget.js";
 
 const LOGS_KEY = "t6t7_logs";
 const SETTINGS_KEY = "t6t7_settings";
@@ -22,6 +23,8 @@ const T6T7_PHASES = Object.freeze([
 let activeContainer = null;
 /** @type {(() => void) | null} */
 let unsubscribePlayer = null;
+/** @type {{ update: () => void, destroy: () => void } | null} */
+let activeHistoryWidget = null;
 
 function getStorage(storageImpl) {
   if (storageImpl && typeof storageImpl.getItem === "function") return storageImpl;
@@ -123,6 +126,7 @@ export async function mount(container, ctx = {}) {
     logs = [entry, ...logs].slice(0, 120);
     writeJson(LOGS_KEY, logs, storage);
     renderHistory();
+    activeHistoryWidget?.update();
 
     if (ctx.dataClient && typeof ctx.dataClient.enqueueUnifiedEvent === "function") {
       try {
@@ -167,6 +171,8 @@ export async function mount(container, ctx = {}) {
     feedbackEl.dataset.tone = "ok";
     feedbackEl.textContent = "Calendrier .ics téléchargé.";
   }
+
+  const historyChartHost = h("div", { __doc: doc, className: "native-history-chart-slot" });
 
   const root = h(
     "div",
@@ -221,11 +227,37 @@ export async function mount(container, ctx = {}) {
         h("button", { __doc: doc, type: "button", className: "btn btn-sm", onClick: downloadIcs }, "📅 Exporter .ics")
       ),
       historyList
-    )
+    ),
+    historyChartHost
   );
 
   clearEl(container);
   container.appendChild(root);
+  activeHistoryWidget = mountTestHistoryWidget(historyChartHost, {
+    title: "📈 Suivi Reset T6-T7 — Soulagement perçu",
+    subtitle: "Mobilité thoracique",
+    unit: "/5",
+    decimals: 1,
+    primaryLabel: "Soulagement",
+    primaryColor: "#34D399",
+    target: { value: 4, label: "Cible 4/5", color: "rgba(95, 168, 238, 0.75)" },
+    secondaryMetric: {
+      label: "Durée moy.",
+      unit: "s",
+      decimals: 0,
+      mode: "mean",
+      getValue: (item) => item?.durationSec ?? 360,
+    },
+    getData: () => {
+      const fresh = readJson(LOGS_KEY, [], storage);
+      logs = Array.isArray(fresh) ? fresh : [];
+      return logs;
+    },
+    getValue: (item) => item?.relief,
+    emptyMessage: "Enregistre au moins 2 séances Reset T6-T7 pour suivre l'évolution de ton soulagement thoracique.",
+    bridge: ctx.bridge ?? null,
+    doc,
+  });
   renderHistory();
 
   unsubscribePlayer = player.subscribe((snap) => {
@@ -245,6 +277,10 @@ export function unmount() {
   if (unsubscribePlayer) {
     unsubscribePlayer();
     unsubscribePlayer = null;
+  }
+  if (activeHistoryWidget) {
+    activeHistoryWidget.destroy();
+    activeHistoryWidget = null;
   }
   if (activeContainer) {
     clearEl(activeContainer);

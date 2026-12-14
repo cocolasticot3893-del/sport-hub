@@ -14,6 +14,7 @@ import {
 } from "../../shared/ecosystemLedger.js";
 import { computeLocalDailyAdaptation } from "../../shared/adaptationEngine.js";
 import { HUB_EVENTS } from "../../shared/hubBridge.js";
+import { mountTestHistoryWidget } from "../../shared/testHistoryWidget.js";
 import {
   commitReadinessMeasurement,
   readLocalArray,
@@ -37,6 +38,20 @@ const FLAG_LABELS = Object.freeze({
 let activeContainer = null;
 /** @type {(() => void) | null} */
 let unsubscribeBridge = null;
+/** @type {{ update: () => void, destroy: () => void } | null} */
+let activeTrendWidget = null;
+let selectedTrendId = "cmj";
+
+function destroyTrendWidget() {
+  if (activeTrendWidget) {
+    try {
+      activeTrendWidget.destroy();
+    } catch {
+      // Nettoyage best-effort
+    }
+    activeTrendWidget = null;
+  }
+}
 
 function formatZ(z) {
   if (typeof z !== "number" || !Number.isFinite(z)) return null;
@@ -290,6 +305,13 @@ function renderCockpitInto(container, ctx) {
           payload.pvt_median = pvtVal;
           intervalsPatch.PvtMedian = pvtVal;
           ledgerFlags.snc = pFlag === "RED" || ledgerFlags.snc === "RED" ? "RED" : pFlag;
+          const prev = readLocalArray("neuro_history", storage);
+          writeLocalArray(
+            "neuro_history",
+            [{ date: dateIso, protocol: "checkin", pvtMedian: pvtVal, pvtLapses: 0, flag: pFlag }, ...prev.filter((x) => x.date !== dateIso)],
+            120,
+            storage
+          );
           filledCount += 1;
         }
 
@@ -299,6 +321,13 @@ function renderCockpitInto(container, ctx) {
           intervalsPatch.CMJHeight = cmjVal;
           if (!ledgerFlags.snc) ledgerFlags.snc = "GREEN";
           if (!ledgerFlags.tendon) ledgerFlags.tendon = "GREEN";
+          const prev = readLocalArray("cmj_sessions_v1", storage);
+          writeLocalArray(
+            "cmj_sessions_v1",
+            [{ date: dateIso, jhMean: cmjVal, flag: "GREEN", trials: 1 }, ...prev.filter((x) => x.date !== dateIso)],
+            120,
+            storage
+          );
           filledCount += 1;
         }
 
@@ -316,12 +345,14 @@ function renderCockpitInto(container, ctx) {
           ledgerFlags,
           intervalsPatch,
           dataClient: ctx.dataClient ?? null,
+          bridge: ctx.bridge ?? null,
           storageImpl: storage,
           fetchImpl: ctx.fetchImpl,
         });
 
         checkinFeedback.dataset.tone = "ok";
         checkinFeedback.textContent = `Check-in Matin validé (${filledCount} mesure(s)) · Outbox: ${res.outbox.flushed ? "synchronisé PC" : "en file"} · ${res.intervals.message}`;
+        activeTrendWidget?.update();
         ctx.onReadinessUpdated?.();
       },
     },
@@ -462,10 +493,149 @@ function renderCockpitInto(container, ctx) {
     )
   );
 
+  // 6. Aperçu consolidé « Tendances des tests » (sélection rapide 1-tap)
+  const trendConfigs = [
+    {
+      id: "cmj",
+      chip: "🦘 CMJ",
+      title: "Tendances CMJ — Hauteur",
+      unit: "cm",
+      decimals: 1,
+      primaryLabel: "Hauteur CMJ",
+      primaryColor: "#E56B4E",
+      getData: () => readLocalArray("cmj_sessions_v1", storage),
+      getValue: (item) => item?.jhMean,
+      secondaryMetric: { label: "CV constance", unit: "%", decimals: 1, getValue: (item) => item?.cvPct },
+    },
+    {
+      id: "handgrip",
+      chip: "✊ Handgrip",
+      title: "Tendances Handgrip — Force G/D",
+      unit: "kg",
+      decimals: 1,
+      primaryLabel: "Moyenne G/D",
+      primaryColor: "#E56B4E",
+      extraSeries: [
+        { label: "Gauche", color: "#5FA8EE", getValue: (item) => item?.left },
+        { label: "Droite", color: "#34D399", getValue: (item) => item?.right },
+      ],
+      getData: () => readLocalArray("handgrip_hist_v1", storage),
+      getValue: (item) => item?.mean,
+      secondaryMetric: { label: "Asymétrie", unit: "%", decimals: 1, getValue: (item) => item?.asymPct },
+    },
+    {
+      id: "neuro",
+      chip: "🧠 Neuro PVT",
+      title: "Tendances NeuroReadiness — PVT-B",
+      unit: "ms",
+      decimals: 0,
+      lowerIsBetter: true,
+      primaryLabel: "PVT médian",
+      primaryColor: "#5FA8EE",
+      target: { value: 260, label: "Seuil 260 ms", color: "rgba(52, 211, 153, 0.8)" },
+      getData: () => readLocalArray("neuro_history", storage),
+      getValue: (item) => item?.pvtMedian,
+      secondaryMetric: { label: "Lapses", unit: "", decimals: 0, getValue: (item) => item?.pvtLapses },
+    },
+    {
+      id: "wblt",
+      chip: "🦶 WBLT",
+      title: "Tendances WBLT — Dorsiflexion",
+      unit: "cm",
+      decimals: 1,
+      primaryLabel: "Min G/D",
+      primaryColor: "#E56B4E",
+      extraSeries: [
+        { label: "Gauche", color: "#5FA8EE", getValue: (item) => item?.left },
+        { label: "Droite", color: "#34D399", getValue: (item) => item?.right },
+      ],
+      target: { value: 9.5, label: "Seuil 9.5 cm", color: "rgba(52, 211, 153, 0.8)" },
+      getData: () => readLocalArray("wblt_logs", storage),
+      getValue: (item) => {
+        const l = Number(item?.left);
+        const r = Number(item?.right);
+        return Number.isFinite(l) && Number.isFinite(r) ? Math.min(l, r) : null;
+      },
+      secondaryMetric: { label: "Asymétrie", unit: "cm", decimals: 1, getValue: (item) => item?.asym },
+    },
+    {
+      id: "t6t7",
+      chip: "🧘 Reset T6-T7",
+      title: "Tendances Reset T6-T7 — Soulagement",
+      unit: "/5",
+      decimals: 1,
+      primaryLabel: "Soulagement",
+      primaryColor: "#34D399",
+      target: { value: 4, label: "Cible 4/5", color: "rgba(95, 168, 238, 0.75)" },
+      getData: () => readLocalArray("t6t7_logs", storage),
+      getValue: (item) => item?.relief,
+    },
+    {
+      id: "bolt",
+      chip: "🫁 BOLT",
+      title: "Tendances WebBreath — Score BOLT",
+      unit: "s",
+      decimals: 0,
+      primaryLabel: "Score BOLT",
+      primaryColor: "#5FA8EE",
+      target: { value: 40, label: "Cible 40 s", color: "rgba(52, 211, 153, 0.8)" },
+      getData: () => readLocalArray("webbreath_hist_v1", storage),
+      getValue: (item) => item?.boltSec,
+    },
+  ];
+
+  const trendHost = h("div", { __doc: doc, className: "cockpit-trend-host" });
+  const trendButtons = new Map();
+
+  function mountSelectedTrend(trendId) {
+    const cfg = trendConfigs.find((t) => t.id === trendId) || trendConfigs[0];
+    selectedTrendId = cfg.id;
+    for (const [id, btn] of trendButtons.entries()) {
+      btn.dataset.active = String(id === cfg.id);
+    }
+    destroyTrendWidget();
+    activeTrendWidget = mountTestHistoryWidget(trendHost, {
+      ...cfg,
+      height: 184,
+      doc,
+    });
+  }
+
+  const trendTabsBar = h(
+    "div",
+    { __doc: doc, className: "cockpit-trend-tabs", role: "tablist", "aria-label": "Sélection du test historique" },
+    ...trendConfigs.map((cfg) => {
+      const btn = /** @type {HTMLButtonElement} */ (
+        h(
+          "button",
+          {
+            __doc: doc,
+            type: "button",
+            className: "cockpit-trend-tab",
+            dataset: { active: String(cfg.id === selectedTrendId), trendId: cfg.id },
+            onClick: () => mountSelectedTrend(cfg.id),
+          },
+          cfg.chip
+        )
+      );
+      trendButtons.set(cfg.id, btn);
+      return btn;
+    })
+  );
+
+  const trendsSection = h(
+    "section",
+    { __doc: doc, className: "cockpit-trends-section" },
+    trendTabsBar,
+    trendHost
+  );
+
+  destroyTrendWidget();
   clearEl(container);
   container.appendChild(
-    h("div", { __doc: doc, className: "native-view-stack" }, summaryCard, adaptedCard, checkinCard, shortcutsCard)
+    h("div", { __doc: doc, className: "native-view-stack" }, summaryCard, adaptedCard, checkinCard, trendsSection, shortcutsCard)
   );
+  mountSelectedTrend(selectedTrendId);
 }
 
 export async function mount(container, ctx = {}) {
@@ -485,6 +655,7 @@ export async function mount(container, ctx = {}) {
 }
 
 export function unmount() {
+  destroyTrendWidget();
   if (unsubscribeBridge) {
     try {
       unsubscribeBridge();

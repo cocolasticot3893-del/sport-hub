@@ -8,6 +8,7 @@
  */
 
 import { clearEl, h } from "../../../shared/dom.js";
+import { mountTestHistoryWidget } from "../../../shared/testHistoryWidget.js";
 import {
   commitReadinessMeasurement,
   computeLocalZScore,
@@ -27,6 +28,8 @@ const REST_DEFAULT_SEC = 35;
 
 /** @type {HTMLElement | null} */
 let activeContainer = null;
+/** @type {{ update: () => void, destroy: () => void } | null} */
+let activeHistoryWidget = null;
 /** @type {ReturnType<typeof setInterval> | null} */
 let restTimerId = null;
 
@@ -411,6 +414,7 @@ export async function mount(container, ctx = {}) {
         updateIcuBadge();
         renderPreview();
         renderHistory();
+        activeHistoryWidget?.update();
         ctx.onReadinessUpdated?.();
       },
     },
@@ -446,6 +450,8 @@ export async function mount(container, ctx = {}) {
     form
   );
 
+  const historyChartHost = h("div", { __doc: doc, className: "native-history-chart-slot" });
+
   const histDetails = h(
     "details",
     { __doc: doc, className: "section-card native-module-card native-history-details" },
@@ -454,7 +460,31 @@ export async function mount(container, ctx = {}) {
   );
 
   clearEl(container);
-  container.appendChild(h("div", { __doc: doc, className: "native-view-stack native-view-stack-dense" }, card, histDetails));
+  container.appendChild(
+    h("div", { __doc: doc, className: "native-view-stack native-view-stack-dense" }, card, historyChartHost, histDetails)
+  );
+  activeHistoryWidget = mountTestHistoryWidget(historyChartHost, {
+    title: "📈 Évolution CMJ — Hauteur de saut",
+    subtitle: "SNC & Tendon",
+    unit: "cm",
+    decimals: 1,
+    primaryLabel: "Hauteur CMJ",
+    primaryColor: "#E56B4E",
+    secondaryMetric: {
+      label: "CV constance",
+      unit: "%",
+      decimals: 1,
+      getValue: (item) => item?.cvPct,
+    },
+    getData: () => {
+      sessions = readLocalArray(STORAGE_KEY, storage);
+      return sessions;
+    },
+    getValue: (item) => item?.jhMean,
+    emptyMessage: "Enregistre au moins 2 séances CMJ pour tracer ta progression neuromusculaire.",
+    bridge: ctx.bridge ?? null,
+    doc,
+  });
   updateIcuBadge();
   updateRestUi();
   renderPreview();
@@ -463,6 +493,10 @@ export async function mount(container, ctx = {}) {
 
 export function unmount() {
   stopRestTimer();
+  if (activeHistoryWidget) {
+    activeHistoryWidget.destroy();
+    activeHistoryWidget = null;
+  }
   if (activeContainer) {
     clearEl(activeContainer);
     activeContainer = null;

@@ -8,6 +8,7 @@
  */
 
 import { clearEl, h } from "../../../shared/dom.js";
+import { mountTestHistoryWidget } from "../../../shared/testHistoryWidget.js";
 import {
   commitReadinessMeasurement,
   computeLocalZScore,
@@ -36,6 +37,8 @@ const STROOP_COLORS = [
 
 /** @type {HTMLElement | null} */
 let activeContainer = null;
+/** @type {{ update: () => void, destroy: () => void } | null} */
+let activeHistoryWidget = null;
 /** @type {ReturnType<typeof setTimeout> | null} */
 let pendingTimer = null;
 /** @type {number | null} */
@@ -494,6 +497,7 @@ export async function mount(container, ctx = {}) {
     renderBaseline();
     renderMetrics(entry);
     renderHistory();
+    activeHistoryWidget?.update();
 
     feedbackEl.dataset.tone = "pending";
     feedbackEl.textContent = "Enregistrement local, ledger & synchro Intervals.icu en cours…";
@@ -651,6 +655,11 @@ export async function mount(container, ctx = {}) {
     feedbackEl
   );
 
+  const historyChartHost = h("div", {
+    __doc: doc,
+    className: "native-history-chart-slot neuro-history-card",
+  });
+
   const histDetails = h(
     "details",
     { __doc: doc, className: "section-card native-module-card native-history-details neuro-history-card" },
@@ -659,7 +668,33 @@ export async function mount(container, ctx = {}) {
   );
 
   clearEl(container);
-  container.appendChild(h("div", { __doc: doc, className: "native-view-stack native-view-stack-dense" }, card, histDetails));
+  container.appendChild(
+    h("div", { __doc: doc, className: "native-view-stack native-view-stack-dense" }, card, historyChartHost, histDetails)
+  );
+  activeHistoryWidget = mountTestHistoryWidget(historyChartHost, {
+    title: "📈 Évolution NeuroReadiness — PVT-B",
+    subtitle: "Vigilance SNC (plus bas = meilleur)",
+    unit: "ms",
+    decimals: 0,
+    lowerIsBetter: true,
+    primaryLabel: "PVT médian",
+    primaryColor: "#5FA8EE",
+    target: { value: 260, label: "Seuil 260 ms", color: "rgba(52, 211, 153, 0.8)" },
+    secondaryMetric: {
+      label: "Lapses",
+      unit: "",
+      decimals: 0,
+      getValue: (item) => item?.pvtLapses,
+    },
+    getData: () => {
+      history = readLocalArray(HISTORY_KEY, storage);
+      return history;
+    },
+    getValue: (item) => item?.pvtMedian,
+    emptyMessage: "Réalise au moins 2 sessions NeuroReadiness pour suivre la tendance de ton temps de réaction.",
+    bridge: ctx.bridge ?? null,
+    doc,
+  });
   updateIcuBadge();
   renderBaseline();
   renderMetrics();
@@ -668,6 +703,10 @@ export async function mount(container, ctx = {}) {
 
 export function unmount() {
   clearTimersAndLocks();
+  if (activeHistoryWidget) {
+    activeHistoryWidget.destroy();
+    activeHistoryWidget = null;
+  }
   activeFocusSetter?.(false);
   activeFocusSetter = null;
   if (activeContainer) {

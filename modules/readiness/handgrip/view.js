@@ -5,6 +5,7 @@
  */
 
 import { clearEl, h } from "../../../shared/dom.js";
+import { mountTestHistoryWidget } from "../../../shared/testHistoryWidget.js";
 import {
   commitReadinessMeasurement,
   computeLocalZScore,
@@ -19,6 +20,8 @@ const HANDGRIP_HIST_SLOT = "handgrip_hist_v1";
 
 /** @type {HTMLElement | null} */
 let activeContainer = null;
+/** @type {{ update: () => void, destroy: () => void } | null} */
+let activeHistoryWidget = null;
 
 export async function mount(container, ctx = {}) {
   unmount();
@@ -178,6 +181,7 @@ export async function mount(container, ctx = {}) {
         feedbackEl.textContent = fb.text;
         renderPreview();
         renderHistory();
+        activeHistoryWidget?.update();
         ctx.onReadinessUpdated?.();
       },
     },
@@ -208,6 +212,8 @@ export async function mount(container, ctx = {}) {
     form
   );
 
+  const historyChartHost = h("div", { __doc: doc, className: "native-history-chart-slot" });
+
   const histDetails = h(
     "details",
     { __doc: doc, className: "section-card native-module-card native-history-details" },
@@ -216,12 +222,49 @@ export async function mount(container, ctx = {}) {
   );
 
   clearEl(container);
-  container.appendChild(h("div", { __doc: doc, className: "native-view-stack native-view-stack-dense" }, card, histDetails));
+  container.appendChild(
+    h("div", { __doc: doc, className: "native-view-stack native-view-stack-dense" }, card, historyChartHost, histDetails)
+  );
+  activeHistoryWidget = mountTestHistoryWidget(historyChartHost, {
+    title: "📈 Évolution Handgrip — Force G/D",
+    subtitle: "SNC",
+    unit: "kg",
+    decimals: 1,
+    primaryLabel: "Moyenne G/D",
+    primaryColor: "#E56B4E",
+    extraSeries: [
+      { label: "Gauche", color: "#5FA8EE", getValue: (item) => item?.left },
+      { label: "Droite", color: "#34D399", getValue: (item) => item?.right },
+    ],
+    secondaryMetric: {
+      label: "Asymétrie",
+      unit: "%",
+      decimals: 1,
+      getValue: (item) => {
+        if (Number.isFinite(Number(item?.asymPct))) return Number(item.asymPct);
+        const l = Number(item?.left);
+        const r = Number(item?.right);
+        return l > 0 && r > 0 ? (Math.abs(l - r) / ((l + r) / 2)) * 100 : null;
+      },
+    },
+    getData: () => {
+      history = readLocalArray(HANDGRIP_HIST_SLOT, storage);
+      return history;
+    },
+    getValue: (item) => item?.mean,
+    emptyMessage: "Enregistre au moins 2 mesures Handgrip pour visualiser la courbe de force G/D.",
+    bridge: ctx.bridge ?? null,
+    doc,
+  });
   renderPreview();
   renderHistory();
 }
 
 export function unmount() {
+  if (activeHistoryWidget) {
+    activeHistoryWidget.destroy();
+    activeHistoryWidget = null;
+  }
   if (activeContainer) {
     clearEl(activeContainer);
     activeContainer = null;
