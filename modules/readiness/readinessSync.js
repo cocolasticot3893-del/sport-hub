@@ -9,6 +9,7 @@
 import { safeJsonParse } from "../../shared/dom.js";
 import { enqueueUnifiedEvent } from "../../shared/dataClient.js";
 import { updateReadinessFlags } from "../../shared/ecosystemLedger.js";
+import { getHubBridge } from "../../shared/hubBridge.js";
 import { loadVault } from "../../shared/vault.js";
 
 export function todayLocalIso(now = new Date()) {
@@ -73,29 +74,99 @@ export function flagFromZScore(z, invert = false) {
 }
 
 /**
- * Envoie un patch Wellness vers Intervals.icu si configuré dans `GLOBAL_ATHLETE_VAULT_V1`.
- * Ne lève jamais d'exception non gérée : retourne `{ ok, skipped, status, message }`.
+ * Résout les identifiants Intervals.icu avec priorité à une éventuelle config locale historique
+ * du module (`cmj_intervals_cfg_v1`, `neuro_cfg`, etc.) et fallback propre vers `GLOBAL_ATHLETE_VAULT_V1`
+ * dès qu'un champ local est vide ou absent.
+ *
+ * @param {{ localConfigKey?: string | null, storageImpl?: Storage | null }} [options]
+ * @returns {{ athleteId: string, apiKey: string, source: "local" | "vault" | "mixed" | "none", configured: boolean }}
+ */
+export function resolveIntervalsCredentials({ localConfigKey = null, storageImpl = null } = {}) {
+  const ls = storageImpl ?? (typeof localStorage !== "undefined" ? localStorage : null);
+  let localAthleteId = "";
+  let localApiKey = "";
+
+  if (localConfigKey && ls) {
+    try {
+      const raw = ls.getItem(localConfigKey);
+      if (raw) {
+        const parsed = safeJsonParse(raw, null, { throwOnForbidden: false });
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+          localAthleteId = String(parsed.athleteId ?? parsed.athlete ?? parsed.INTERVALS_ATHLETE_ID ?? "").trim();
+          localApiKey = String(parsed.apiKey ?? parsed.apikey ?? parsed.INTERVALS_API_KEY ?? "").trim();
+        }
+      }
+    } catch {
+      // Config locale illisible -> fallback vault
+    }
+  }
+
+  const vault = loadVault(storageImpl);
+  const vaultAthleteId = String(vault.INTERVALS_ATHLETE_ID ?? "").trim();
+  const vaultApiKey = String(vault.INTERVALS_API_KEY ?? "").trim();
+
+  const cleanLocalAthlete = localAthleteId && localAthleteId !== "0" ? localAthleteId : "";
+  const cleanVaultAthlete = vaultAthleteId && vaultAthleteId !== "0" ? vaultAthleteId : "";
+
+  const athleteId = cleanLocalAthlete || cleanVaultAthlete;
+  const apiKey = localApiKey || vaultApiKey;
+  const configured = Boolean(athleteId && apiKey);
+
+  let source = "none";
+  if (configured) {
+    const usedLocal = Boolean(cleanLocalAthlete || localApiKey);
+    const usedVault = (!cleanLocalAthlete && Boolean(cleanVaultAthlete)) || (!localApiKey && Boolean(vaultApiKey));
+    if (usedLocal && usedVault) source = "mixed";
+    else if (usedLocal) source = "local";
+    else source = "vault";
+  }
+
+  return { athleteId, apiKey, source, configured };
+}
+
+/**
+ * Envoie un patch Wellness vers Intervals.icu en utilisant la config locale du module
+ * avec fallback automatique vers `GLOBAL_ATHLETE_VAULT_V1`.
+ * Ne lève jamais d'exception non gérée : retourne `{ ok, skipped, offline, status, source, message }`.
  */
 export async function pushWellnessToIntervals(
   wellnessPatch,
-  { dateIso = todayLocalIso(), storageImpl = null, fetchImpl = globalThis.fetch } = {}
+  {
+    dateIso = todayLocalIso(),
+    localConfigKey = null,
+    storageImpl = null,
+    fetchImpl = globalThis.fetch,
+    navigatorImpl = typeof navigator !== "undefined" ? navigator : null,
+  } = {}
 ) {
-  const vault = loadVault(storageImpl);
-  const athleteId = String(vault.INTERVALS_ATHLETE_ID ?? "").trim();
-  const apiKey = String(vault.INTERVALS_API_KEY ?? "").trim();
-  if (!apiKey || !athleteId || athleteId === "0" || typeof fetchImpl !== "function") {
-    return { ok: false, skipped: true, status: 0, message: "Intervals.icu non configuré (local uniquement)." };
+  const creds = resolveIntervalsCredentials({ localConfigKey, storageImpl });
+  if (!creds.configured || typeof fetchImpl !== "function") {
+    return {
+      ok: false,
+      skipped: true,
+      offline: false,
+      status: 0,
+      source: creds.source,
+      message: "Intervals.icu non configuré (local uniquement).",
+    };
   }
-  if (typeof navigator !== "undefined" && navigator.onLine === false) {
-    return { ok: false, skipped: true, status: 0, message: "Hors-ligne : enregistré localement." };
+  if (navigatorImpl && navigatorImpl.onLine === false) {
+    return {
+      ok: false,
+      skipped: true,
+      offline: true,
+      status: 0,
+      source: creds.source,
+      message: "Hors-ligne : enregistré localement.",
+    };
   }
 
   const basic =
     typeof globalThis.btoa === "function"
-      ? globalThis.btoa(`API_KEY:${apiKey}`)
-      : globalThis.Buffer.from(`API_KEY:${apiKey}`).toString("base64");
+      ? globalThis.btoa(`API_KEY:${creds.apiKey}`)
+      : globalThis.Buffer.from(`API_KEY:${creds.apiKey}`).toString("base64");
 
-  const url = `https://intervals.icu/api/v1/athlete/${encodeURIComponent(athleteId)}/wellness/${encodeURIComponent(dateIso)}`;
+  const url = `https://intervals.icu/api/v1/athlete/${encodeURIComponent(creds.athleteId)}/wellness/${encodeURIComponent(dateIso)}`;
   try {
     const resp = await fetchImpl(url, {
       method: "PUT",
@@ -106,17 +177,66 @@ export async function pushWellnessToIntervals(
       body: JSON.stringify(wellnessPatch),
     });
     if (!resp.ok) {
-      return { ok: false, skipped: false, status: resp.status, message: `Intervals HTTP ${resp.status}` };
+      return {
+        ok: false,
+        skipped: false,
+        offline: false,
+        status: resp.status,
+        source: creds.source,
+        message: `Erreur Intervals.icu (HTTP ${resp.status})`,
+      };
     }
-    return { ok: true, skipped: false, status: resp.status, message: "Synchronisé sur Intervals.icu" };
+    return {
+      ok: true,
+      skipped: false,
+      offline: false,
+      status: resp.status,
+      source: creds.source,
+      message: `Synchronisé Intervals.icu (${dateIso})`,
+    };
   } catch {
-    return { ok: false, skipped: false, status: 0, message: "Erreur réseau Intervals.icu (sauvé localement)" };
+    return {
+      ok: false,
+      skipped: false,
+      offline: false,
+      status: 0,
+      source: creds.source,
+      message: "Erreur réseau Intervals.icu (sauvé localement)",
+    };
   }
 }
 
 /**
+ * Formate un retour utilisateur clair et sûr (`textContent`) après sauvegarde + synchro.
+ * @param {string} summary Résumé court de la mesure (ex: "CMJ 38.4 cm · SNC/Tendon GREEN").
+ * @param {{ ledger?: object | null, outbox?: { flushed?: boolean }, intervals?: { ok?: boolean, skipped?: boolean, offline?: boolean, message?: string } }} syncRes
+ * @returns {{ tone: "ok" | "warn" | "error", text: string }}
+ */
+export function formatReadinessFeedback(summary, syncRes) {
+  const outboxLabel = syncRes?.outbox?.flushed ? "PC sync" : "en file";
+  const ledgerLabel = syncRes?.ledger ? "Ledger OK" : "Local";
+  const intervals = syncRes?.intervals ?? { ok: false, skipped: true, offline: false, message: "" };
+
+  let tone = "ok";
+  if (intervals.offline) {
+    tone = "warn";
+  } else if (!intervals.ok && !intervals.skipped) {
+    tone = "error";
+  } else if (intervals.skipped && intervals.message && intervals.message !== "Non requis") {
+    tone = "warn";
+  }
+
+  const parts = [summary, ledgerLabel, `Outbox: ${outboxLabel}`];
+  if (intervals.message && intervals.message !== "Non requis") {
+    parts.push(intervals.message);
+  }
+  return { tone, text: parts.join(" · ") };
+}
+
+/**
  * Enregistre un résultat Readiness à la fois dans `ecosystemLedger` (`source="direct"`),
- * dans `unified_outbox` (`enqueueUnifiedEvent`) et optionnellement sur Intervals.icu.
+ * diffuse la mise à jour via `hubBridge.js`, pousse dans `unified_outbox` (`enqueueUnifiedEvent`)
+ * et envoie optionnellement vers Intervals.icu.
  */
 export async function commitReadinessMeasurement({
   sourceModule,
@@ -125,12 +245,26 @@ export async function commitReadinessMeasurement({
   payload,
   ledgerFlags = null,
   intervalsPatch = null,
+  localConfigKey = null,
   dataClient = null,
+  bridge = null,
   storageImpl = null,
   fetchImpl = globalThis.fetch,
+  navigatorImpl = typeof navigator !== "undefined" ? navigator : null,
 }) {
+  let updatedLedger = null;
   if (ledgerFlags && typeof ledgerFlags === "object") {
-    updateReadinessFlags(ledgerFlags, storageImpl, { source: "direct" });
+    updatedLedger = updateReadinessFlags(ledgerFlags, storageImpl, { source: "direct" });
+    const targetBridge = bridge ?? (typeof window !== "undefined" ? getHubBridge(sourceModule || "readiness") : null);
+    try {
+      targetBridge?.notifyLedgerUpdated?.({
+        sourceModule: String(sourceModule ?? "readiness"),
+        flags: { ...ledgerFlags },
+        updatedAt: updatedLedger.readinessFlags?.updatedAt ?? null,
+      });
+    } catch {
+      // Diffusion bus best-effort
+    }
   }
 
   const enqueueFn = dataClient?.enqueueUnifiedEvent ?? enqueueUnifiedEvent;
@@ -141,14 +275,23 @@ export async function commitReadinessMeasurement({
     payload,
   });
 
-  let intervalsRes = { ok: false, skipped: true, status: 0, message: "Non requis" };
+  let intervalsRes = {
+    ok: false,
+    skipped: true,
+    offline: false,
+    status: 0,
+    source: "none",
+    message: "Non requis",
+  };
   if (intervalsPatch && Object.keys(intervalsPatch).length > 0) {
     intervalsRes = await pushWellnessToIntervals(intervalsPatch, {
       dateIso,
+      localConfigKey,
       storageImpl,
       fetchImpl,
+      navigatorImpl,
     });
   }
 
-  return { outbox: outboxRes, intervals: intervalsRes };
+  return { ledger: updatedLedger, outbox: outboxRes, intervals: intervalsRes };
 }

@@ -9,6 +9,7 @@ import {
   commitReadinessMeasurement,
   computeLocalZScore,
   flagFromZScore,
+  formatReadinessFeedback,
   readLocalArray,
   todayLocalIso,
   writeLocalArray,
@@ -147,6 +148,9 @@ export async function mount(container, ctx = {}) {
         history = [entry, ...history.filter((x) => x.date !== dateIso)];
         writeLocalArray(HANDGRIP_HIST_SLOT, history, 120, storage);
 
+        feedbackEl.dataset.tone = "pending";
+        feedbackEl.textContent = "Enregistrement local, ledger & synchro en cours…";
+
         const syncRes = await commitReadinessMeasurement({
           sourceModule: "handgrip",
           eventType: "morning_readiness",
@@ -161,13 +165,17 @@ export async function mount(container, ctx = {}) {
           },
           ledgerFlags: { snc: m.flag },
           intervalsPatch: { HandgripGauche: m.left, HandgripDroit: m.right },
+          localConfigKey: "handgrip_cfg",
           dataClient: ctx.dataClient ?? null,
+          bridge: ctx.bridge ?? null,
           storageImpl: storage,
           fetchImpl: ctx.fetchImpl,
+          navigatorImpl: ctx.navigatorImpl,
         });
 
-        feedbackEl.dataset.tone = "ok";
-        feedbackEl.textContent = `Handgrip enregistré (SNC ${m.flag}) · Outbox: ${syncRes.outbox.flushed ? "synchronisé PC" : "en file"} · ${syncRes.intervals.message}`;
+        const fb = formatReadinessFeedback(`Handgrip ${m.mean.toFixed(1)} kg (SNC ${m.flag})`, syncRes);
+        feedbackEl.dataset.tone = fb.tone;
+        feedbackEl.textContent = fb.text;
         renderPreview();
         renderHistory();
         ctx.onReadinessUpdated?.();
@@ -175,7 +183,7 @@ export async function mount(container, ctx = {}) {
     },
     h(
       "div",
-      { __doc: doc, className: "native-field-grid" },
+      { __doc: doc, className: "native-field-grid native-field-grid-2col" },
       h("div", { __doc: doc, className: "field" }, h("label", { __doc: doc, for: "hgLeftInput" }, "Main Gauche (kg)"), inputL),
       h("div", { __doc: doc, className: "field" }, h("label", { __doc: doc, for: "hgRightInput" }, "Main Droite (kg)"), inputR)
     ),
@@ -194,21 +202,21 @@ export async function mount(container, ctx = {}) {
     h(
       "div",
       { __doc: doc, className: "section-head" },
-      h("h2", { __doc: doc, className: "section-title" }, "✊ Handgrip — Force de préhension G/D"),
-      h("span", { __doc: doc, className: "section-meta" }, "Axe SNC · Direct")
+      h("h2", { __doc: doc, className: "section-title" }, "✊ Handgrip — Force G/D"),
+      h("span", { __doc: doc, className: "section-meta" }, "SNC · Direct")
     ),
     form
   );
 
-  const histCard = h(
-    "article",
-    { __doc: doc, className: "section-card native-module-card" },
-    h("h3", { __doc: doc, className: "section-title" }, "Historique récent (7 derniers jours)"),
+  const histDetails = h(
+    "details",
+    { __doc: doc, className: "section-card native-module-card native-history-details" },
+    h("summary", { __doc: doc, className: "native-history-summary" }, "Historique Handgrip (7 derniers jours)"),
     historyList
   );
 
   clearEl(container);
-  container.appendChild(h("div", { __doc: doc, className: "native-view-stack" }, card, histCard));
+  container.appendChild(h("div", { __doc: doc, className: "native-view-stack native-view-stack-dense" }, card, histDetails));
   renderPreview();
   renderHistory();
 }

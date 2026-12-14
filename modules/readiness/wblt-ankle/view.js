@@ -8,6 +8,7 @@ import { clearEl, h } from "../../../shared/dom.js";
 import {
   commitReadinessMeasurement,
   computeLocalZScore,
+  formatReadinessFeedback,
   readLocalArray,
   todayLocalIso,
   writeLocalArray,
@@ -162,6 +163,9 @@ export async function mount(container, ctx = {}) {
         logs = [entry, ...logs.filter((x) => x.date !== dateIso)];
         writeLocalArray(LOGS_KEY, logs, 120, storage);
 
+        feedbackEl.dataset.tone = "pending";
+        feedbackEl.textContent = "Enregistrement local, ledger & synchro en cours…";
+
         const syncRes = await commitReadinessMeasurement({
           sourceModule: "wblt-ankle",
           eventType: "wblt",
@@ -180,13 +184,17 @@ export async function mount(container, ctx = {}) {
             WBLTAsym: m.asym,
             RaideurCheville: m.stiffness,
           },
+          localConfigKey: "wblt_cfg",
           dataClient: ctx.dataClient ?? null,
+          bridge: ctx.bridge ?? null,
           storageImpl: storage,
           fetchImpl: ctx.fetchImpl,
+          navigatorImpl: ctx.navigatorImpl,
         });
 
-        feedbackEl.dataset.tone = "ok";
-        feedbackEl.textContent = `WBLT enregistré (Tendon ${m.flag}) · Outbox: ${syncRes.outbox.flushed ? "synchronisé PC" : "en file"} · ${syncRes.intervals.message}`;
+        const fb = formatReadinessFeedback(`WBLT Δ ${m.asym.toFixed(1)} cm (Tendon ${m.flag})`, syncRes);
+        feedbackEl.dataset.tone = fb.tone;
+        feedbackEl.textContent = fb.text;
         renderPreview();
         renderHistory();
         ctx.onReadinessUpdated?.();
@@ -194,7 +202,7 @@ export async function mount(container, ctx = {}) {
     },
     h(
       "div",
-      { __doc: doc, className: "native-field-grid" },
+      { __doc: doc, className: "native-field-grid native-field-grid-2col" },
       h("div", { __doc: doc, className: "field" }, h("label", { __doc: doc, for: "wbltLeftInput" }, "Cheville Gauche (cm)"), inputL),
       h("div", { __doc: doc, className: "field" }, h("label", { __doc: doc, for: "wbltRightInput" }, "Cheville Droite (cm)"), inputR),
       h("div", { __doc: doc, className: "field" }, h("label", { __doc: doc, for: "wbltStiffInput" }, "Raideur Achille (1 = souple, 5 = raide)"), inputStiff)
@@ -214,21 +222,21 @@ export async function mount(container, ctx = {}) {
     h(
       "div",
       { __doc: doc, className: "section-head" },
-      h("h2", { __doc: doc, className: "section-title" }, "🦶 WBLT Cheville & Raideur Achille"),
-      h("span", { __doc: doc, className: "section-meta" }, "Axe Tendon · Direct")
+      h("h2", { __doc: doc, className: "section-title" }, "🦶 WBLT Cheville & Achille"),
+      h("span", { __doc: doc, className: "section-meta" }, "Tendon · Direct")
     ),
     form
   );
 
-  const histCard = h(
-    "article",
-    { __doc: doc, className: "section-card native-module-card" },
-    h("h3", { __doc: doc, className: "section-title" }, "Historique récent (7 derniers jours)"),
+  const histDetails = h(
+    "details",
+    { __doc: doc, className: "section-card native-module-card native-history-details" },
+    h("summary", { __doc: doc, className: "native-history-summary" }, "Historique WBLT (7 derniers jours)"),
     historyList
   );
 
   clearEl(container);
-  container.appendChild(h("div", { __doc: doc, className: "native-view-stack" }, card, histCard));
+  container.appendChild(h("div", { __doc: doc, className: "native-view-stack native-view-stack-dense" }, card, histDetails));
   renderPreview();
   renderHistory();
 }

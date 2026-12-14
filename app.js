@@ -740,6 +740,9 @@ function syncHash() {
 
 function unmountActiveNativeView() {
   state.nativeMountSeq += 1;
+  if (typeof document !== "undefined" && document.body?.classList) {
+    document.body.classList.remove("hub-focus-mode");
+  }
   if (state.activeNativeModule && typeof state.activeNativeModule.unmount === "function") {
     try {
       state.activeNativeModule.unmount();
@@ -763,6 +766,12 @@ function buildNativeViewContext() {
     getBundle: () => state.bootstrapBundle,
     getDataMode: () => state.dataMode,
     getFetchedAt: () => state.bootstrapFetchedAt,
+    openSettings: () => openSettingsModal(),
+    setFocusMode: (active) => {
+      if (typeof document !== "undefined" && document.body?.classList) {
+        document.body.classList.toggle("hub-focus-mode", Boolean(active));
+      }
+    },
     openModuleById: (modId, query = "") => {
       const target = state.registry.modules.find((m) => m.id === modId && m.enabled);
       if (target) openModule(target, { queryString: query });

@@ -62,6 +62,11 @@ import * as wbltView from "../modules/readiness/wblt-ankle/view.js";
 import * as neuroView from "../modules/readiness/neuro-readiness/view.js";
 import * as cmjView from "../modules/readiness/cmj/view.js";
 import * as cockpitView from "../modules/readiness/cockpitView.js";
+import {
+  resolveIntervalsCredentials,
+  commitReadinessMeasurement,
+  formatReadinessFeedback,
+} from "../modules/readiness/readinessSync.js";
 import { createSessionPlayer, PLAYER_STATUS } from "../shared/sessionPlayer.js";
 import * as tabataView from "../modules/seances/tabatapro/view.js";
 import * as t6t7View from "../modules/seances/reset-t6t7/view.js";
@@ -197,8 +202,8 @@ describe("sw.js & garde-fous Qualité/Sécurité", () => {
     assert.match(swSource, /caches\.delete\s*\(/);
   });
 
-  it("utilise CACHE_VERSION sport-hub-v19 stratifié en 2 paliers (< 260 Ko Palier 0) et couvre 100 % des assets runtime", () => {
-    assert.match(swSource, /const\s+CACHE_VERSION\s*=\s*"sport-hub-v19"\s*;/);
+  it("utilise CACHE_VERSION sport-hub-v20 stratifié en 2 paliers (< 260 Ko Palier 0) et couvre 100 % des assets runtime", () => {
+    assert.match(swSource, /const\s+CACHE_VERSION\s*=\s*"sport-hub-v20"\s*;/);
     const t0Match = swSource.match(/const\s+TIER0_ASSETS\s*=\s*\[([\s\S]*?)\];/);
     const t1Match = swSource.match(/const\s+TIER1_ASSETS\s*=\s*\[([\s\S]*?)\];/);
     assert.ok(t0Match, "TIER0_ASSETS introuvable dans sw.js");
@@ -1933,4 +1938,154 @@ describe("Lot 6c — Token PC requis, WebStrength SVG, WebMental titres FR, Tele
     webstrengthView.unmount();
   });
 });
+
+describe("Amélioration Readiness Mobile — CMJ Ledger/Bridge, Fallback Vault, Feedback & Mode Focus", () => {
+  function createMemStorage(initialEntries = []) {
+    const map = new Map(initialEntries);
+    return {
+      getItem: (k) => (map.has(k) ? map.get(k) : null),
+      setItem: (k, v) => {
+        map.set(k, String(v));
+      },
+      removeItem: (k) => {
+        map.delete(k);
+      },
+    };
+  }
+
+  it("raccorde CMJ au ledger ECOSYSTEM_ACTIVITY_LEDGER_V1 (snc/tendon/updatedAt, source=direct) et diffuse via hubBridge", async () => {
+    const storage = createMemStorage();
+    const bridge = createHubBridge({ source: "test-shell", BroadcastChannelImpl: null, windowImpl: null });
+    const received = [];
+    bridge.subscribe((msg) => received.push(msg));
+
+    const res = await commitReadinessMeasurement({
+      sourceModule: "cmj",
+      eventType: "cmj",
+      dateIso: "2026-12-14",
+      payload: { jh_mean_cm: 37.1, cv_pct: 1.4, flag: "GREEN" },
+      ledgerFlags: { snc: "GREEN", tendon: "GREEN" },
+      intervalsPatch: { CMJHeight: 37.1 },
+      localConfigKey: "cmj_intervals_cfg_v1",
+      dataClient: { enqueueUnifiedEvent: async () => ({ queued: true, flushed: false }) },
+      bridge,
+      storageImpl: storage,
+    });
+
+    const ledger = readEcosystemLedger(storage);
+    assert.equal(ledger.readinessFlags.snc, "GREEN");
+    assert.equal(ledger.readinessFlags.tendon, "GREEN");
+    assert.equal(ledger.readinessMeta.snc.source, "direct");
+    assert.equal(ledger.readinessMeta.tendon.source, "direct");
+    assert.ok(ledger.readinessFlags.updatedAt, "readinessFlags.updatedAt doit être renseigné dans le ledger");
+    assert.equal(res.ledger.readinessFlags.snc, "GREEN");
+    assert.ok(
+      received.some(
+        (m) =>
+          m.type === HUB_EVENTS.LEDGER_UPDATED &&
+          m.payload.sourceModule === "cmj" &&
+          Boolean(m.payload.updatedAt)
+      ),
+      "hubBridge doit diffuser LEDGER_UPDATED avec updatedAt pour cmj"
+    );
+    bridge.close();
+  });
+
+  it("bascule proprement sur GLOBAL_ATHLETE_VAULT_V1 quand la config locale module est vide et préserve la config locale si renseignée", () => {
+    const vaultData = JSON.stringify({
+      INTERVALS_ATHLETE_ID: "i999999",
+      INTERVALS_API_KEY: "vault-secret-key",
+    });
+
+    // 1. Config locale absente -> fallback vault
+    const storageVaultOnly = createMemStorage([[VAULT_KEY, vaultData]]);
+    const fromVault = resolveIntervalsCredentials({
+      localConfigKey: "cmj_intervals_cfg_v1",
+      storageImpl: storageVaultOnly,
+    });
+    assert.equal(fromVault.configured, true);
+    assert.equal(fromVault.source, "vault");
+    assert.equal(fromVault.athleteId, "i999999");
+    assert.equal(fromVault.apiKey, "vault-secret-key");
+
+    // 2. Config locale présente mais vide -> fallback vault
+    const storageEmptyLocal = createMemStorage([
+      [VAULT_KEY, vaultData],
+      ["neuro_cfg", JSON.stringify({ athlete: "", apikey: "" })],
+    ]);
+    const fallbackFromEmpty = resolveIntervalsCredentials({
+      localConfigKey: "neuro_cfg",
+      storageImpl: storageEmptyLocal,
+    });
+    assert.equal(fallbackFromEmpty.configured, true);
+    assert.equal(fallbackFromEmpty.source, "vault");
+    assert.equal(fallbackFromEmpty.athleteId, "i999999");
+
+    // 3. Config locale renseignée -> prioritaire et préservée
+    const storageLocal = createMemStorage([
+      [VAULT_KEY, vaultData],
+      ["cmj_intervals_cfg_v1", JSON.stringify({ athleteId: "i123456", apiKey: "local-key" })],
+    ]);
+    const fromLocal = resolveIntervalsCredentials({
+      localConfigKey: "cmj_intervals_cfg_v1",
+      storageImpl: storageLocal,
+    });
+    assert.equal(fromLocal.configured, true);
+    assert.equal(fromLocal.source, "local");
+    assert.equal(fromLocal.athleteId, "i123456");
+    assert.equal(fromLocal.apiKey, "local-key");
+  });
+
+  it("formate des messages de statut explicites (succès, hors-ligne, erreur HTTP) et calcule frames240/QC CMJ", () => {
+    assert.equal(cmjView.framesToFlightTimeMs(132, 240), 550);
+    assert.equal(cmjView.evaluateCmjQuality(2.1, 3).tone, "ok");
+    assert.equal(cmjView.evaluateCmjQuality(6.2, 3).tone, "error");
+
+    const okFb = formatReadinessFeedback("CMJ 37.1 cm (GREEN)", {
+      ledger: { updatedAt: "2026-12-14T08:00:00Z" },
+      outbox: { flushed: true },
+      intervals: { ok: true, skipped: false, offline: false, message: "Synchronisé Intervals.icu (2026-12-14)" },
+    });
+    assert.equal(okFb.tone, "ok");
+    assert.match(okFb.text, /Ledger OK/);
+    assert.match(okFb.text, /Synchronisé Intervals\.icu/);
+
+    const offlineFb = formatReadinessFeedback("Neuro 215 ms (SNC GREEN)", {
+      ledger: { updatedAt: "2026-12-14T08:00:00Z" },
+      outbox: { flushed: false },
+      intervals: { ok: false, skipped: true, offline: true, message: "Hors-ligne : enregistré localement." },
+    });
+    assert.equal(offlineFb.tone, "warn");
+    assert.match(offlineFb.text, /Hors-ligne/);
+
+    const errFb = formatReadinessFeedback("CMJ 37.1 cm (GREEN)", {
+      ledger: { updatedAt: "2026-12-14T08:00:00Z" },
+      outbox: { flushed: false },
+      intervals: { ok: false, skipped: false, offline: false, message: "Erreur Intervals.icu (HTTP 401)" },
+    });
+    assert.equal(errFb.tone, "error");
+    assert.match(errFb.text, /HTTP 401/);
+  });
+
+  it("préserve zéro overflow:hidden sur ancêtre sticky en mode focus et nettoie setFocusMode au unmount Neuro", async () => {
+    const css = readUtf8("styles.css");
+    assert.equal(
+      /body\.hub-focus-mode\s*\{[^}]*overflow:\s*hidden/.test(css),
+      false,
+      "body.hub-focus-mode ne doit jamais appliquer overflow: hidden (collision sticky)"
+    );
+
+    const doc = createMinimalDocument();
+    const host = doc.createElement("div");
+    const focusStates = [];
+    await neuroView.mount(host, {
+      doc,
+      storageImpl: createMemStorage(),
+      setFocusMode: (active) => focusStates.push(active),
+    });
+    neuroView.unmount();
+    assert.equal(focusStates.at(-1), false, "neuroView.unmount() doit toujours désactiver le mode focus");
+  });
+});
+
 
