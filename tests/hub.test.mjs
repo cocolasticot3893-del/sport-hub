@@ -204,8 +204,8 @@ describe("sw.js & garde-fous Qualité/Sécurité", () => {
     assert.match(swSource, /caches\.delete\s*\(/);
   });
 
-  it("utilise CACHE_VERSION sport-hub-v25 stratifié en 2 paliers (< 260 Ko Palier 0) et couvre 100 % des assets runtime", () => {
-    assert.match(swSource, /const\s+CACHE_VERSION\s*=\s*"sport-hub-v25"\s*;/);
+  it("utilise CACHE_VERSION sport-hub-v26 stratifié en 2 paliers (< 260 Ko Palier 0) et couvre 100 % des assets runtime", () => {
+    assert.match(swSource, /const\s+CACHE_VERSION\s*=\s*"sport-hub-v26"\s*;/);
     const t0Match = swSource.match(/const\s+TIER0_ASSETS\s*=\s*\[([\s\S]*?)\];/);
     const t1Match = swSource.match(/const\s+TIER1_ASSETS\s*=\s*\[([\s\S]*?)\];/);
     assert.ok(t0Match, "TIER0_ASSETS introuvable dans sw.js");
@@ -2501,7 +2501,7 @@ describe("Isolation 1 test par écran & Sync courbes Intervals.icu tous tests", 
     cockpitView.unmount();
   });
 
-  it("respecte les garde-fous DOM, CSS sticky et Service Worker v25 sur les fichiers ajoutés/modifiés", () => {
+  it("respecte les garde-fous DOM, CSS sticky et Service Worker v26 sur les fichiers ajoutés/modifiés", () => {
     const syncSrc = readUtf8("shared/testHistorySync.js");
     assert.equal(/\.(?:innerHTML|outerHTML|insertAdjacentHTML)\b/.test(syncSrc), false);
     assert.equal(/\bon(?:click|change|input|submit)\s*=\s*["']/.test(syncSrc), false);
@@ -2510,7 +2510,7 @@ describe("Isolation 1 test par écran & Sync courbes Intervals.icu tous tests", 
     assert.equal(/\.checkin-[^{]*\{[^}]*overflow:\s*hidden/.test(css), false);
 
     const swSrc = readUtf8("sw.js");
-    assert.match(swSrc, /const\s+CACHE_VERSION\s*=\s*"sport-hub-v25"\s*;/);
+    assert.match(swSrc, /const\s+CACHE_VERSION\s*=\s*"sport-hub-v26"\s*;/);
     assert.match(swSrc, /\.\/shared\/testHistorySync\.js/);
     assert.match(swSrc, /skipWaiting\s*\(\s*\)/);
     assert.match(swSrc, /clients\.claim\s*\(\s*\)/);
@@ -2987,6 +2987,100 @@ describe("Source unique Intervals.icu, HRV4Training & Stroop IES (v25)", () => {
     cockpitView.unmount();
   });
 });
+
+describe("Régression v26 — Export recordEveningCheckin, SW Network-First & bascule onglets Cockpit", () => {
+  it("importe modules/readiness/bilan-soir/view.js, vérifie l'export recordEveningCheckin et le Network-First no-cache du SW v26", async () => {
+    const ledgerMod = await import("../shared/ecosystemLedger.js");
+    assert.equal(typeof ledgerMod.recordEveningCheckin, "function");
+
+    const eveningMod = await import("../modules/readiness/bilan-soir/view.js");
+    assert.equal(typeof eveningMod.mount, "function");
+    assert.equal(typeof eveningMod.unmount, "function");
+    assert.equal(typeof eveningMod.buildEveningPayload, "function");
+
+    const swSrc = readUtf8("sw.js");
+    assert.match(swSrc, /const\s+CACHE_VERSION\s*=\s*"sport-hub-v26"\s*;/);
+    assert.match(swSrc, /fetch\s*\(\s*request\s*,\s*\{\s*cache:\s*"no-cache"\s*\}\s*\)/);
+
+    const appSrc = readUtf8("app.js");
+    assert.match(appSrc, /serviceWorker\.register\s*\(\s*"\.\/sw\.js"\s*,\s*\{\s*updateViaCache:\s*"none"\s*\}\s*\)/);
+  });
+
+  it("bascule effectivement entre ❤️ HRV4Training, Handgrip, 🎯 Stroop IES et 🌙 Bilan soir dans cockpitView et met à jour SNA", async () => {
+    const store = new Map([
+      [VAULT_KEY, JSON.stringify({ INTERVALS_ATHLETE_ID: "i2626", INTERVALS_API_KEY: "k2626" })],
+    ]);
+    const storage = {
+      getItem: (k) => (store.has(k) ? store.get(k) : null),
+      setItem: (k, v) => store.set(k, String(v)),
+      removeItem: (k) => store.delete(k),
+    };
+    const bridge = createHubBridge({ source: "test-v26-cockpit", BroadcastChannelImpl: null, windowImpl: null });
+    const wellnessRows = [
+      { id: "2026-12-10", hrv: 72, restingHR: 48, CMJHeight: 37.5, HandgripGauche: 51, HandgripDroit: 53, PvtMedian: 245, StroopIES: 630, EveningSrpe: 5, CogHours: 4, MentalDemand: 5, CogLoadUA: 20 },
+      { id: "2026-12-11", hrv: 74, restingHR: 47, CMJHeight: 38.0, HandgripGauche: 52, HandgripDroit: 54, PvtMedian: 240, StroopIES: 610, EveningSrpe: 6, CogHours: 5, MentalDemand: 5, CogLoadUA: 25 },
+      { id: "2026-12-12", hrv: 73, restingHR: 48, CMJHeight: 38.5, HandgripGauche: 53, HandgripDroit: 55, PvtMedian: 236, StroopIES: 595, EveningSrpe: 7, CogHours: 5, MentalDemand: 6, CogLoadUA: 30 },
+      { id: "2026-12-13", hrv: 78, restingHR: 46, CMJHeight: 39.2, HandgripGauche: 54, HandgripDroit: 56, PvtMedian: 232, StroopIES: 580, EveningSrpe: 6, CogHours: 4.5, MentalDemand: 6, CogLoadUA: 27 },
+    ];
+    const mockFetch = async () => ({
+      ok: true,
+      status: 200,
+      text: async () => JSON.stringify(wellnessRows),
+      json: async () => wellnessRows,
+    });
+
+    const doc = createMinimalDocument();
+    const host = doc.createElement("section");
+    await cockpitView.mount(host, {
+      doc,
+      storageImpl: storage,
+      bridge,
+      fetchImpl: mockFetch,
+      navigatorImpl: { onLine: true },
+    });
+    await new Promise((r) => setTimeout(r, 30));
+
+    const findNodes = (node, pred, acc = []) => {
+      if (!node || typeof node !== "object") return acc;
+      if (pred(node)) acc.push(node);
+      if (Array.isArray(node.children)) {
+        for (const c of node.children) findNodes(c, pred, acc);
+      }
+      return acc;
+    };
+
+    // Carte SNA mise à jour dès la synchro HRV4Training
+    assert.ok(host.textContent.includes("HRV 78 ms"), "La carte SNA doit afficher la dernière HRV");
+    assert.ok(host.textContent.includes("FC repos 46 bpm"), "La carte SNA doit afficher la dernière FC repos");
+
+    const checks = [
+      { id: "hrv", expectedTitle: "Tendances HRV4Training — SNA", expectedVal: "78 ms" },
+      { id: "handgrip", expectedTitle: "Tendances Handgrip — Force G/D", expectedVal: "55.0 kg" },
+      { id: "stroop", expectedTitle: "Tendances NeuroReadiness — Stroop IES", expectedVal: "580 ms" },
+      { id: "evening", expectedTitle: "Tendances Bilan du soir — Charge cognitive", expectedVal: "27.0 UA" },
+    ];
+
+    for (const c of checks) {
+      const tabBtn = findNodes(host, (n) => n.dataset?.trendId === c.id)[0];
+      assert.ok(tabBtn, `Onglet ${c.id} introuvable`);
+      tabBtn.dispatchEvent({ type: "click" });
+      assert.equal(tabBtn.dataset.active, "true", `Onglet ${c.id} doit devenir actif`);
+      assert.equal(tabBtn.getAttribute("aria-selected"), "true");
+      assert.ok(host.textContent.includes(c.expectedTitle), `Titre attendu pour ${c.id}: ${c.expectedTitle}`);
+      assert.ok(host.textContent.includes(c.expectedVal), `Valeur attendue pour ${c.id}: ${c.expectedVal}`);
+    }
+
+    // Un événement intervals-sync ne doit pas réinitialiser l'onglet actif sur CMJ
+    bridge.notifyLedgerUpdated({ sourceModule: "intervals-sync:all", imported: 4 });
+    const eveningTabAfter = findNodes(host, (n) => n.dataset?.trendId === "evening")[0];
+    assert.equal(eveningTabAfter.dataset.active, "true");
+    assert.ok(host.textContent.includes("Tendances Bilan du soir — Charge cognitive"));
+
+    cockpitView.unmount();
+    bridge.close();
+  });
+});
+
 
 
 

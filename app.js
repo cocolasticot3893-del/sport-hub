@@ -18,6 +18,10 @@ import { stripBom } from "./shared/dom.js";
 import { createDataClient, DATA_MODES } from "./shared/dataClient.js";
 import { createCoachDrawer } from "./shared/coachDrawer.js";
 import { getSessionPlayer } from "./shared/sessionPlayer.js";
+import {
+  computeHrvSnaFlag,
+  readIntervalsChartHistory,
+} from "./shared/testHistorySync.js";
 
 const FLAG_META = Object.freeze({
   sna: {
@@ -332,7 +336,7 @@ export function createHashChangeHandler({
 function registerRootServiceWorker() {
   if ("serviceWorker" in navigator) {
     window.addEventListener("load", () => {
-      navigator.serviceWorker.register("./sw.js").catch(() => {});
+      navigator.serviceWorker.register("./sw.js", { updateViaCache: "none" }).catch(() => {});
     });
   }
 }
@@ -508,6 +512,9 @@ function renderReadinessSummary() {
   els.ledgerUpdatedAt.textContent = formatIsoShort(updatedIso);
   els.readinessFlagsGrid.replaceChildren();
 
+  const hrvEntries = readIntervalsChartHistory("hrv");
+  const hrvSna = computeHrvSnaFlag(hrvEntries);
+
   for (const axis of ["sna", "snc", "tendon"]) {
     const meta = FLAG_META[axis];
     const lakeAxis = cockpitAxes?.[axis] ?? null;
@@ -515,7 +522,8 @@ function renderReadinessSummary() {
       lakeAxis && ["GREEN", "AMBER", "RED"].includes(lakeAxis.status)
         ? lakeAxis.status
         : null;
-    const flagVal = flags[axis] || lakeFlag;
+    const hrvFlag = axis === "sna" && hrvSna ? hrvSna.flag : null;
+    const flagVal = flags[axis] || hrvFlag || lakeFlag;
 
     const card = document.createElement("div");
     card.className = "flag-card";
@@ -539,6 +547,9 @@ function renderReadinessSummary() {
     if (axis === "sna" && lakeAxis) {
       const hz = formatZScore(lakeAxis.hrv_z_28d);
       if (hz) zParts.push(`HRV ${hz}`);
+    } else if (axis === "sna" && hrvSna) {
+      if (hrvSna.latestHrv != null) zParts.push(`HRV ${Math.round(hrvSna.latestHrv)} ms`);
+      if (hrvSna.latestRhr != null) zParts.push(`FC repos ${Math.round(hrvSna.latestRhr)} bpm`);
     } else if (axis === "snc" && lakeAxis) {
       const hgz = formatZScore(lakeAxis.handgrip_z_28d);
       const pvtz = formatZScore(lakeAxis.pvt_z_28d);
@@ -1206,9 +1217,8 @@ async function bootstrap() {
   state.bridge.subscribe((msg) => {
     if (msg.type === HUB_EVENTS.LEDGER_UPDATED || msg.type === HUB_EVENTS.SNAPSHOT_UPDATED) {
       renderReadinessSummary();
-      if (state.activeTab === "readiness" && state.activeModuleId === null && els.nativeViewHost) {
-        mountNativeView("./modules/readiness/cockpitView.js", "readiness-cockpit").catch(() => {});
-      }
+      // Ne pas re-monter cockpitView.mount() ici : cockpitView écoute déjà le bridge
+      // et préserve l'onglet de tendance actif ainsi que l'étape du check-in.
     } else if (msg.type === HUB_EVENTS.VAULT_UPDATED) {
       updateStatusPill();
       updateDataSourcePill();

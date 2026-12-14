@@ -372,9 +372,9 @@ export function extractTestEntriesFromWellness(testId, records) {
         source: typeof row.source === "string" && row.source ? row.source : "intervals",
       });
     } else if (testId === "hrv") {
-      const hrv = toFinitePos(row.hrv ?? row.hrvRmssd ?? row.hrv_rmssd);
-      const restingHR = toFinitePos(row.restingHR ?? row.resting_hr ?? row.rhr);
-      const hrvSDNN = toFinitePos(row.hrvSDNN ?? row.hrv_sdnn);
+      const hrv = toFinitePos(row.hrv ?? row.rmssd ?? row.rMSSD ?? row.hrvRmssd ?? row.hrv_rmssd);
+      const restingHR = toFinitePos(row.restingHR ?? row.restingHr ?? row.resting_hr ?? row.rhr);
+      const hrvSDNN = toFinitePos(row.hrvSDNN ?? row.hrvSdnn ?? row.hrv_sdnn ?? row.sdnn);
       if (hrv === null && restingHR === null) continue;
       out.push({
         date,

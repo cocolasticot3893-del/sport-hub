@@ -2,7 +2,7 @@
  * Service Worker racine unique pour Sport Hub (stratifié en 2 paliers).
  */
 
-const CACHE_VERSION = "sport-hub-v25";
+const CACHE_VERSION = "sport-hub-v26";
 
 const TIER0_ASSETS = [
   "./",
@@ -271,9 +271,9 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // Fichiers applicatifs locaux (HTML, JS, CSS, JSON) : Network-First avec repli Cache
+  // Fichiers applicatifs locaux (HTML, JS, CSS, JSON) : Network-First (no-cache HTTP) avec repli Cache
   event.respondWith(
-    fetch(request)
+    fetch(request, { cache: "no-cache" })
       .then((response) => {
         if (response && response.ok && response.type === "basic") {
           const clone = response.clone();

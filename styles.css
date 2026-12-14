@@ -1986,7 +1986,8 @@ body.hub-focus-mode .pvt-pad {
   min-height: 32px;
 }
 
-.cockpit-trend-tab[data-active="true"] {
+.cockpit-trend-tab[data-active="true"],
+.cockpit-trend-tab.is-active {
   background: var(--accent-soft, rgba(229, 107, 78, 0.18));
   border-color: rgba(229, 107, 78, 0.65);
   color: var(--text);

@@ -155,32 +155,41 @@ function renderCockpitInto(container, ctx) {
   const ledger = readEcosystemLedger(storage);
   const lakeAxes = bundle?.cockpit_today?.axes ?? null;
 
-  const hrvIntervalsEntries = readIntervalsChartHistory("hrv", storage);
-  const hrvSnaEval = computeHrvSnaFlag(hrvIntervalsEntries);
-
-  // 1. Cartes SNA / SNC / Tendon
+  // 1. Cartes SNA / SNC / Tendon (rafraîchissable en place sans recréer les onglets de tendances)
   const flagsGrid = h("div", { __doc: doc, className: "flags-grid" });
-  for (const axis of ["sna", "snc", "tendon"]) {
-    const lakeAxis = lakeAxes?.[axis] ?? null;
-    const lakeFlag =
-      lakeAxis && ["GREEN", "AMBER", "RED"].includes(lakeAxis.status) ? lakeAxis.status : null;
-    const hrvFlag = axis === "sna" && hrvSnaEval ? hrvSnaEval.flag : null;
-    const flagVal = ledger.readinessFlags[axis] || hrvFlag || lakeFlag;
 
-    const badgeAttrs = { __doc: doc, className: "flag-badge" };
-    if (flagVal) {
-      badgeAttrs.dataset = { flag: flagVal };
+  function renderFlagsGrid() {
+    clearEl(flagsGrid);
+    const liveLedger = readEcosystemLedger(storage);
+    const liveBundle = typeof ctx.getBundle === "function" ? ctx.getBundle() : bundle;
+    const liveLakeAxes = liveBundle?.cockpit_today?.axes ?? null;
+    const hrvIntervalsEntries = readIntervalsChartHistory("hrv", storage);
+    const hrvSnaEval = computeHrvSnaFlag(hrvIntervalsEntries);
+
+    for (const axis of ["sna", "snc", "tendon"]) {
+      const lakeAxis = liveLakeAxes?.[axis] ?? null;
+      const lakeFlag =
+        lakeAxis && ["GREEN", "AMBER", "RED"].includes(lakeAxis.status) ? lakeAxis.status : null;
+      const hrvFlag = axis === "sna" && hrvSnaEval ? hrvSnaEval.flag : null;
+      const flagVal = liveLedger.readinessFlags[axis] || hrvFlag || lakeFlag;
+
+      const badgeAttrs = { __doc: doc, className: "flag-badge" };
+      if (flagVal) {
+        badgeAttrs.dataset = { flag: flagVal };
+      }
+      flagsGrid.appendChild(
+        h(
+          "div",
+          { __doc: doc, className: "flag-card" },
+          h("span", { __doc: doc, className: "flag-label" }, FLAG_META[axis].label),
+          h("span", badgeAttrs, flagVal ? FLAG_LABELS[flagVal] ?? flagVal : "Non mesuré"),
+          h("span", { __doc: doc, className: "flag-hint tabular-nums" }, buildAxisHint(axis, lakeAxis, hrvIntervalsEntries))
+        )
+      );
     }
-    flagsGrid.appendChild(
-      h(
-        "div",
-        { __doc: doc, className: "flag-card" },
-        h("span", { __doc: doc, className: "flag-label" }, FLAG_META[axis].label),
-        h("span", badgeAttrs, flagVal ? FLAG_LABELS[flagVal] ?? flagVal : "Non mesuré"),
-        h("span", { __doc: doc, className: "flag-hint tabular-nums" }, buildAxisHint(axis, lakeAxis, hrvIntervalsEntries))
-      )
-    );
   }
+
+  renderFlagsGrid();
 
   // 2. Barre des seuils certifiés (si bundle présent)
   const th = bundle?.context_metrics?.thresholds ?? null;
@@ -882,7 +891,10 @@ function renderCockpitInto(container, ctx) {
     const cfg = trendConfigs.find((t) => t.id === trendId) || trendConfigs[0];
     selectedTrendId = cfg.id;
     for (const [id, btn] of trendButtons.entries()) {
-      btn.dataset.active = String(id === cfg.id);
+      const isActive = id === cfg.id;
+      btn.dataset.active = String(isActive);
+      btn.setAttribute("aria-selected", String(isActive));
+      btn.classList?.toggle?.("is-active", isActive);
     }
     destroyTrendWidget();
     activeTrendWidget = mountTestHistoryWidget(trendHost, {
@@ -909,6 +921,7 @@ function renderCockpitInto(container, ctx) {
     if (announce || res.ok || res.offline) {
       trendSyncFeedback.textContent = res.message;
     }
+    renderFlagsGrid();
     activeTrendWidget?.update();
   }
 
@@ -920,14 +933,17 @@ function renderCockpitInto(container, ctx) {
     "div",
     { __doc: doc, className: "cockpit-trend-tabs", role: "tablist", "aria-label": "Sélection du test historique" },
     ...trendConfigs.map((cfg) => {
+      const isInitialActive = cfg.id === selectedTrendId;
       const btn = /** @type {HTMLButtonElement} */ (
         h(
           "button",
           {
             __doc: doc,
             type: "button",
-            className: "cockpit-trend-tab",
-            dataset: { active: String(cfg.id === selectedTrendId), trendId: cfg.id },
+            role: "tab",
+            className: isInitialActive ? "cockpit-trend-tab is-active" : "cockpit-trend-tab",
+            "aria-selected": String(isInitialActive),
+            dataset: { active: String(isInitialActive), trendId: cfg.id },
             onClick: () => mountSelectedTrend(cfg.id),
           },
           cfg.chip
@@ -954,7 +970,7 @@ function renderCockpitInto(container, ctx) {
   );
   renderCheckinStep(false);
   mountSelectedTrend(selectedTrendId);
-  return { refreshAllTrendsFromIntervals };
+  return { refreshAllTrendsFromIntervals, renderFlagsGrid };
 }
 
 export async function mount(container, ctx = {}) {
@@ -964,8 +980,8 @@ export async function mount(container, ctx = {}) {
   activeContainer = container;
   activeCheckinStepIndex = 0;
   selectedTrendId = "cmj";
-  const { refreshAllTrendsFromIntervals } = renderCockpitInto(container, ctx);
-  refreshAllTrendsFromIntervals(myMountToken, false).catch(() => {});
+  let controls = renderCockpitInto(container, ctx);
+  controls.refreshAllTrendsFromIntervals(myMountToken, false).catch(() => {});
   if (ctx.bridge && typeof ctx.bridge.subscribe === "function") {
     unsubscribeBridge = ctx.bridge.subscribe((msg) => {
       if (
@@ -975,10 +991,11 @@ export async function mount(container, ctx = {}) {
           msg?.type === HUB_EVENTS.VAULT_UPDATED)
       ) {
         if (msg?.payload?.sourceModule?.startsWith?.("intervals-sync:")) {
+          controls.renderFlagsGrid();
           activeTrendWidget?.update();
           return;
         }
-        renderCockpitInto(container, ctx);
+        controls = renderCockpitInto(container, ctx);
       }
     });
   }
